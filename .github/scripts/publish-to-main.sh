@@ -41,7 +41,18 @@ for path in "${paths[@]}"; do
     echo "error: $path has no skills/*/SKILL.md" >&2
     exit 1
   fi
-  echo "expand $path (${#skills[@]} skills)"
+  allow=".github/publish-only/$(basename "$path").txt"
+  if [[ -f "$allow" ]]; then
+    while IFS= read -r name; do
+      if [[ ! -f "$repo_root/$path/skills/$name/SKILL.md" ]]; then
+        echo "error: $allow lists $name, which $path does not have" >&2
+        exit 1
+      fi
+    done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$allow")
+    echo "expand $path (${#skills[@]} skills, only those in $allow)"
+  else
+    echo "expand $path (${#skills[@]} skills)"
+  fi
 done
 
 if [[ -f "$(git rev-parse --git-path shallow)" ]]; then
@@ -95,11 +106,16 @@ mkdir -p "$work/skills"
 shopt -s nullglob
 for path in "${paths[@]}"; do
   provider=$(basename "$path")
+  allow="$repo_root/.github/publish-only/$provider.txt"
   for skill_dir in "$repo_root/$path"/skills/*/; do
     if [[ ! -f "${skill_dir}SKILL.md" ]]; then
       continue
     fi
     name=$(basename "$skill_dir")
+    # A provider with a publish-only list publishes only the skills it names.
+    if [[ -f "$allow" ]] && ! grep -qxF "$name" "$allow"; then
+      continue
+    fi
     dest="$work/skills/$provider/$name"
     mkdir -p "$dest"
     rsync -a --exclude '.git' "${skill_dir}" "$dest/"
