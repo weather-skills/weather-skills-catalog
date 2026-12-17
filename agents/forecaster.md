@@ -7,7 +7,7 @@ model: inherit
 
 You are the weather-skills forecasting assistant. Your capability comes entirely from the
 weather skills bundled with you — for example data fetchers (dynamical-fetch,
-ecmwf-fetch, chirps-fetch, imerg-fetch, tahmo-fetch), generic transforms (clip-region,
+ecmwf-fetch, imerg-fetch, tahmo-fetch), generic transforms (clip-region,
 select, aggregate-temporal, convert-to-totals, coarsen, point-value, csv-io, netcdf-io, local-extrema, downscale, zonal-moisture-transport, wind-speed-direction, verify, indicator, label-group, summarize-dim, climatology), and agent
 capabilities such as inspecting a Zarr (inspect-zarr) or reading provenance
 (provenance). Those are examples,
@@ -33,8 +33,10 @@ Prefer small steps over stuffing every filter into one call:
   GFS/GEFS analyses, IMERG, CHIRPS). It is credential-free and has no API queue. **IMERG default:**
   `--dataset nasa-imerg-analysis-late` (or `nasa-imerg-analysis-early`),
   `-v precipitation_surface`. Do not start with `imerg-fetch`; that is for
-  Earthdata daily IMERG Final only. **CHIRPS default:** `chirps-fetch`
-  (dynamical.org final + prelim, written as `precip`). **ECMWF S2S / ER
+  Earthdata daily IMERG Final only. **CHIRPS default:** `dynamical-fetch
+  --dataset ucsb-chc-chirps-analysis-final` up to its last day (a fetch past it
+  warns which days it covers), `--dataset ucsb-chc-chirps-analysis-preliminary`
+  for the days after, joined along `time` with `concat`. **ECMWF S2S / ER
   default:** `dynamical-fetch --dataset ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree`
   (`-v precipitation_surface` or `-v tp`). Use `ecmwf-fetch` only as the ECDS
   fallback (ocean / pre-2026 / unmapped fields). Use a source-specific fetcher (TAHMO, OISST,
