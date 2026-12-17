@@ -32,6 +32,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --probe-latest
 - `precip` in `mm day-1`, dims `(time, latitude, longitude)`, latitude ascending, float32. Oceans are NaN.
 - Each `time` is the UTC day the value is labelled with. Cell centres sit at odd multiples of 0.025°.
 - `weather_skills_source=chirps`, `retrieved_from` the CHC base URL, `data_interval` `1 day`.
+- `chirps_products` names the product behind each day range, e.g. `final 2026-10-01..2026-10-31, preliminary 2026-11-01..2026-12-10`; stderr prints the same. A plot spec reads it as `std.extVar('inputs').NAME.attrs.chirps_products`, NAME being the input's `-i FILE=NAME` name.
 
 ### Notes
 - Final days end about a month back; preliminary days run to 2–7 days ago (published 2 days after each pentad ending on the 5th, 10th, 15th, 20th, 25th and last day of the month). For "the last N days", run `--probe-latest` and end the window on that day.

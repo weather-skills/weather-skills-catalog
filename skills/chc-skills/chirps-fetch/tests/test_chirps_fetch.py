@@ -39,7 +39,7 @@ def _fake_reads(mod, monkeypatch, missing=()):
     return urls
 
 
-def test_final_then_prelim_in_one_series(tmp_path, mod, monkeypatch):
+def test_final_then_prelim_in_one_series(tmp_path, mod, monkeypatch, capsys):
     urls = _fake_reads(mod, monkeypatch)
     out = tmp_path / "out.zarr"
     run_skill(
@@ -64,6 +64,9 @@ def test_final_then_prelim_in_one_series(tmp_path, mod, monkeypatch):
     assert p.dims == ("time", "latitude", "longitude")
     assert p.attrs["units"] == "mm day-1"
     assert ds.attrs["weather_skills_source"] == "chirps"
+    products = "final 2026-10-30..2026-10-31, preliminary 2026-11-01..2026-11-02"
+    assert ds.attrs["chirps_products"] == products
+    assert products in capsys.readouterr().err
     assert p.values[:, 1, 1].tolist() == [30.0, 31.0, 101.0, 102.0]
     # Latitude ascends, so the file's north-west NaN lands in the last row.
     assert np.all(np.diff(ds["latitude"].values) > 0)
@@ -88,7 +91,9 @@ def test_end_past_latest_writes_available_days_and_warns(tmp_path, mod, monkeypa
         "-o",
         str(out),
     )
-    assert xr.open_zarr(out).sizes["time"] == 2
+    ds = xr.open_zarr(out)
+    assert ds.sizes["time"] == 2
+    assert ds.attrs["chirps_products"] == "preliminary 2026-11-24..2026-11-25"
     assert "published through 2026-11-25" in capsys.readouterr().err
 
 
@@ -128,6 +133,7 @@ def test_long_ranges_are_written_in_windows(tmp_path, mod, monkeypatch):
     )
     ds = xr.open_zarr(out)
     assert ds.sizes["time"] == 70
+    assert ds.attrs["chirps_products"] == "final 2026-08-01..2026-10-09"
     assert ds["precip"].values[:, 1, 1].tolist() == [
         float(d.day) for d in ds["time"].values.astype("datetime64[D]").tolist()
     ]
