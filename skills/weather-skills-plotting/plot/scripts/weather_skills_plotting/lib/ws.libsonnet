@@ -27,6 +27,13 @@ local lonTicks(bbox) =
     ],
   };
 
+// The bbox, after checking it is {n, w, s, e} numbers with n above s.
+local checked(bbox) =
+  assert std.isObject(bbox) && std.all([std.isNumber(std.get(bbox, k)) for k in ['n', 'w', 's', 'e']]) && bbox.n > bbox.s
+         : 'bbox must be {n, w, s, e} numbers in degrees with n > s, e.g. {n: 17, w: -17.75, s: 12, e: -11}, not %s'
+           % [std.manifestJsonMinified(bbox)];
+  bbox;
+
 local months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // Natural Earth scale for a map span, and whether provinces / counties are readable.
@@ -68,7 +75,8 @@ local basemapStyles = {
   // runs between the outermost cell centres, so without a pad the edge cells are cut
   // in half; ws.map, ws.grid and ws.basemap pad by 3% unless given pad=0.
   // A box with w > e crosses the dateline; its east edge is taken past 180° (170 to 200).
-  pad(bbox, frac=0.03):: {
+  pad(box, frac=0.03):: {
+    local bbox = checked(box),
     local east = if bbox.w > bbox.e then bbox.e + 360 else bbox.e,
     local d = frac * std.max(east - bbox.w, bbox.n - bbox.s),
     n: bbox.n + d, s: bbox.s - d, w: bbox.w - d, e: east + d,
@@ -164,7 +172,7 @@ local basemapStyles = {
   basemap(box, i=0, coastline=true, borders=true, disputed=true, lakes=true, rivers=true,
           admin='auto', style={}, pad=0.03, view=null)::
     local bbox = $.pad(box, pad);
-    local level = if admin == 'auto' then (if std.max(box.e - box.w, box.n - box.s) <= 20 then 1 else false)
+    local level = if admin == 'auto' then (if std.max(checked(box).e - box.w, box.n - box.s) <= 20 then 1 else false)
                   else admin;
     assert std.member([false, 1, 2], level) : "admin is 1, 2, false or 'auto', not %s" % [admin];
     local on = {
@@ -256,6 +264,16 @@ local basemapStyles = {
     assert nl == 0 || nl == nb - 1 || (packed && nl == nb + 1) :
            'palette has %d labels for %d classes: give one label per class (%d)%s'
            % [nl, nb - 1, nb - 1, if packed then ', or one per color with the under / over triangles first and last (%d)' % (nb + 1) else ''],
+    // A d3 percent format ('%', '.0%', '.1%') labels bounds on a 0-1 scale as percent,
+    // with the given decimals (d3's default for '%' is 6).
+    local digits = std.substr(format, 1, std.length(format) - 2),
+    local pct = format == '%' || (
+      std.startsWith(format, '.') && std.endsWith(format, '%') && digits != ''
+      && std.all([std.member('0123456789', c) for c in std.stringChars(digits)])
+    ),
+    assert pct || (std.startsWith(format, '%') && std.length(format) > 1) :
+           "format must be a Jsonnet %% code such as '%%g', or a d3 percent format '%%' or '.N%%' such as '.0%%', not %s" % std.escapeStringJson(format),
+    local fmt(v) = if pct then ('%.' + (if format == '%' then '6' else digits) + 'f%%') % (v * 100) else format % v,
     // The under / over triangles are 0.8 of a band tall, at most 24 px when the
     // layout's height is known (ws.map / ws.grid before classBar), so they stay short
     // in a tall figure.
@@ -290,7 +308,7 @@ local basemapStyles = {
     local named = if nl == nb + 1 then p.labels[1:nb] else std.get(p, 'labels', []),
     annotations: others('annotations') + (
       if nl > 0 then [label(named[k], y + (k + 0.5) * h) for k in std.range(0, nb - 2)]
-      else [label(format % b[i], y + i * h) for i in std.range(0, nb - 1)]
+      else [label(fmt(b[i]), y + i * h) for i in std.range(0, nb - 1)]
     ) + (
       if nl == nb + 1 then [label(p.labels[0], y - tri / 2), label(p.labels[nb], y + len + tri / 2)] else []
     ) + (if title == '' then [] else [{

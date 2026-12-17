@@ -5,18 +5,18 @@ license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/csv_io.py *)
 metadata:
-  version: "0.0.12"
+  version: "0.0.13"
   catalog-group: transforms
 ---
 
 # csv-io
 
-Moves data between a weather-skills Zarr and a tidy CSV or Excel table: pass exactly one of `-i` (export) or `--csv` (read). Export is a fixed mapping of the Zarr with no options but `--max-rows`; shape the data with other skills before exporting. Reading is for tables from outside weather-skills, such as station records: a table a skill exported, edited or not, is refused.
+Moves data between a weather-skills Zarr and a tidy CSV or Excel table: pass exactly one of `-i` (export) or `--csv` (read). Export is a fixed mapping of the Zarr with no options but `--max-rows`, `--decimals`, `--columns` and `--header`; shape the data with other skills before exporting. Reading is for tables from outside weather-skills, such as station records: a table a skill exported, edited or not, is refused.
 
 ## Usage
 
 ```bash
-uv run ${CLAUDE_SKILL_DIR}/scripts/csv_io.py -i IN.zarr -o OUT.csv|OUT.xlsx [--max-rows N]
+uv run ${CLAUDE_SKILL_DIR}/scripts/csv_io.py -i IN.zarr -o OUT.csv|OUT.xlsx [--max-rows N] [--decimals N|NAME=N ...] [--columns A,B,...] [--header NAME=TEXT ...]
 uv run ${CLAUDE_SKILL_DIR}/scripts/csv_io.py --csv IN.csv -o OUT.zarr [--date-format FMT] [--na-value CODE ...] [--units COLUMN=UNITS ...] [--point LAT,LON[,ID]] [--index COLUMN ...] [--sheet NAME] [--skip-rows N] [--names A,B,...] [--drop-column COLUMN ...] [--replace TEXT=NUMBER ...] [--unpivot NAME=VALUE] [--timezone ZONE] [--drop-incomplete] [-v VAR ...]
 ```
 
@@ -26,6 +26,9 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/csv_io.py --csv IN.csv -o OUT.zarr [--date-fo
 - `--output`, `-o` — the `.csv` or `.xlsx` to write when exporting, the `.zarr` when reading.
 - `--variable`, `-v` — read: keep only these data variables; repeatable. Default: all.
 - `--max-rows` — export: refuse to write more rows. Default: 2000000.
+- `--decimals` — export: `N` rounds every decimal data variable to N places (`--decimals 3` writes `1.235`); `NAME=N` rounds one variable or coordinate by its Zarr name (`--decimals precip=1 --decimals latitude=2`) and overrides `N` for it; repeatable. Rounding that gives two grid cells, times or other dim labels the same value, or two stations the same latitude/longitude, exits 2. Default: values as stored.
+- `--columns` — export: comma-separated columns to put first, in that order, by Zarr name (`precip`) or header (`precip [mm]`); the others follow in the default order. An unknown or repeated name exits 2.
+- `--header` — export: `NAME=TEXT` writes the column with Zarr name `NAME` under the header `TEXT` in place of its default (`--header precip=rainfall` writes `rainfall`, not `precip [mm d-1]`); repeatable. `--columns` takes the Zarr name or the new header. A header given this way carries no units unless `TEXT` holds them. An unknown column, or two columns given one header (case aside), exits 2. Default: the headers above.
 - `--date-format` — read: strftime format of the `time` column (other dates are read as ISO). Default: `YYYY-MM-DD`, with or without ` HH:MM:SS`; day-first dates need `--date-format %d/%m/%Y`. Times with an offset (`Z`, `+03:00`) are read as UTC. Non-standard calendars always use the default.
 - `--timezone` — read: zone of times of day without an offset: `Africa/Nairobi`, `UTC`, `+03:00` or `UTC+3` (abbreviations such as `EAT` exit 2). They are converted to UTC; a zone in the header (`time [Africa/Nairobi]`) does the same. Dates alone are never moved. Default: UTC, with a note when times of day carry no zone.
 - `--na-value` — read: an extra missing-value code (`-99`, `T`), repeatable, matching the number however written (`-99`, `-99.0`); empty cells are always missing, and so are `NA`, `NaN`, `NULL`, `-` in a column of numbers. Codes never touch station ids, times, lat/lon, levels or members (`NA` stays Namibia), and a text code (`M`) only applies in a column of numbers, under units, or headed by a date.
@@ -41,7 +44,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/csv_io.py --csv IN.csv -o OUT.zarr [--date-fo
 - `--unpivot` — read: `NAME=VALUE` for a wide table: coordinate columns, `--index` columns and text columns with no number in them under a header that is no date or number (a station name) stay; the others stack, headers into `NAME`, cells into `VALUE` (non-numeric ones exit 2). Numeric headers (steps, levels) read as numbers, Excel date headers as dates; headers mixing numbers and text (`Total`), or `NAME`/`VALUE` equal to an existing column, exit 2. The kept and stacked columns are listed on stderr.
 
 ### Output
-- Export: every variable of the Zarr, one row per combination of its dims: the dims, then other coords, then variables with units in the header (`precip [mm]`). Excel output has one sheet, `Sheet1`. Dates are `YYYY-MM-DD`, with a time of day (and fractions of a second) only when there is one, in UTC under `time [UTC]`; a non-standard calendar is named in the header (`time [360_day]`) and read back as that calendar. Leads are `step [days]` or `step [hours]`; `valid_time` (time + step) is left out, or written as the init `time` when there is none. Missing dim labels (NaT) exit 2. Missing values are empty cells. Text starting `=`, `+`, `@` or `-` is written with a leading `'` so a spreadsheet does not run it, and read back without it.
+- Export: every variable of the Zarr, one row per combination of its dims: the dims, then station `latitude`/`longitude`, then other coords, then variables with units in the header (`precip [mm]`). Excel output has one sheet, `Sheet1`. Dates are `YYYY-MM-DD`, with a time of day (and fractions of a second) only when there is one, in UTC under `time [UTC]`; a non-standard calendar is named in the header (`time [360_day]`) and read back as that calendar. Leads are `step [days]` or `step [hours]`; `valid_time` (time + step) is left out, or written as the init `time` when there is none. Missing dim labels (NaT) exit 2. Missing values are empty cells. Text starting `=`, `+`, `@` or `-` is written with a leading `'` so a spreadsheet does not run it, and read back without it.
 - Read: station data has dims `(station_id, time)` with `latitude`/`longitude` on `station_id`, `featureType=timeSeries`; gridded data has sorted `latitude`/`longitude` dims, longitudes in -180..180; a table with only a time column (an index, an area mean) is one series along `time`. A single member or level is a scalar coord. Station longitudes are in -180..180; lat/lon must be numbers in range. Date columns beside the dims (an onset date, `init_time`) are datetime variables, or scalar coords when constant. `weather_skills_source=csv:<file name>`, sha256 in `source_csv_sha256`.
 
 ### Notes

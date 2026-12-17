@@ -137,9 +137,9 @@ def test_imerg_quality_index_does_not_block_standard_units(tmp_path, mod, fetch)
 
     written = xr.open_zarr(out, consolidated=True)
     assert written["precipitation_quality_index_surface"].attrs["units"] == "1"
-    assert written["precipitation_surface"].attrs["units"] == "mm day-1"
-    assert written["precipitation_surface"].attrs["data_interval"] == "30 minute"
-    assert "aggregation_period" not in written["precipitation_surface"].attrs
+    assert written["precip"].attrs["units"] == "mm day-1"
+    assert written["precip"].attrs["data_interval"] == "30 minute"
+    assert "aggregation_period" not in written["precip"].attrs
     assert "aggregation_coverage" not in written.coords
 
 
@@ -251,6 +251,15 @@ def test_resolve_precip_aliases_to_surface(mod):
     ]
 
 
+def test_resolve_missing_precip_name_hints_precip(mod):
+    names = ["average_precipitation_rate_surface", "total_precipitation_surface"]
+    with pytest.raises(Exception, match="Use -v precip"):
+        mod._resolve_variables(["precipitation_surface"], names, "gefs-35-day-virtual")
+    assert mod._resolve_variables(["precip"], names, "gefs-35-day-virtual") == [
+        "total_precipitation_surface"
+    ]
+
+
 def test_resolve_unknown_lists_available(mod):
     with pytest.raises(Exception, match="Available: temperature_2m"):
         mod._resolve_variables(["tp"], ["temperature_2m"], "ifs")
@@ -337,7 +346,7 @@ def test_merge_pressure_group_renames_vertical(mod):
 
     with patch.dict("sys.modules", {"dynamical_catalog": _Catalog}):
         merged = mod._merge_pressure_if_needed(
-            root, "ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree", ["t"]
+            root, "ecmwf-ifs-subs-forecast-46-day-daily-1-5-degree", ["t"]
         )
     assert "temperature" in merged
     assert "vertical" in merged.dims
@@ -388,10 +397,10 @@ def test_end_labelled_lead0_dropped_and_relabelled_to_start(tmp_path, mod, fetch
     # Previous-step relabel: (0,3]->0, (3,6]->3, (6,12]->6 (uneven spacing kept).
     assert hours == [0, 3, 6]
     np.testing.assert_array_equal(
-        written["precipitation_surface"].values,
+        written["precip"].values,
         ds["precipitation_surface"].values[0, 1:],
     )
-    assert "interval start" in written["precipitation_surface"].attrs["comment"]
+    assert "interval start" in written["precip"].attrs["comment"]
     # Uneven leads carry bounds for the relabelled cells, not end-labelled ones.
     bounds = (written["step_bounds"].values / np.timedelta64(1, "h")).tolist()
     assert bounds == [[0, 3], [3, 6], [6, 12]]
@@ -467,7 +476,7 @@ def test_accum_totals_without_lead0_relabelled_to_start_as_rates(tmp_path, mod, 
     with patch.object(mod, "_open_dataset", return_value={"ds": ds, "shape": "ensemble"}):
         run_skill(fetch, "--dataset", "t", "--date", "2026-01-01", "-v", "precip", "-o", str(out))
     written = xr.open_zarr(out, consolidated=True)
-    precip = written["total_precipitation_surface"]
+    precip = written["precip"]
     assert (written["step"].values / np.timedelta64(1, "h")).tolist() == [0, 6, 12]
     assert precip.attrs["units"] == "mm day-1"
     # 1.5 mm per 6 h is 6 mm day-1; the negative total is zeroed.
@@ -498,7 +507,7 @@ def test_avg_rates_without_lead0_relabelled_to_start(tmp_path, mod, fetch):
     with patch.object(mod, "_open_dataset", return_value={"ds": ds, "shape": "forecast"}):
         run_skill(fetch, "--dataset", "t", "--date", "2026-01-01", "-v", "precip", "-o", str(out))
     written = xr.open_zarr(out, consolidated=True)
-    precip = written["precipitation_surface"]
+    precip = written["precip"]
     assert (written["step"].values / np.timedelta64(1, "h")).tolist() == [0, 1, 2]
     assert precip.dims == ("step", "statistic", "latitude", "longitude")
     assert precip.attrs["units"] == "mm day-1"
@@ -524,7 +533,7 @@ def test_accum_totals_in_an_init_window_divide_by_the_lead_spacing(tmp_path, mod
             "-o",
             str(out),
         )
-    precip = xr.open_zarr(out, consolidated=True)["total_precipitation_surface"]
+    precip = xr.open_zarr(out, consolidated=True)["precip"]
     assert precip.sizes["time"] == 2
     assert precip.attrs["data_interval"] == "6 hour"
     # 1.5 mm per 6 h is 6 mm day-1 for every init.
@@ -543,7 +552,7 @@ def test_accum_totals_cut_to_one_step_keep_the_6h_cell(tmp_path, mod, fetch, whe
         run_skill(
             fetch, "--dataset", "t", *when, "-v", "precip", "--max-lead", "6h", "-o", str(out)
         )
-    precip = xr.open_zarr(out, consolidated=True)["total_precipitation_surface"]
+    precip = xr.open_zarr(out, consolidated=True)["precip"]
     assert precip.sizes["step"] == 1
     assert precip.attrs["data_interval"] == "6 hour"
     assert float(precip.max()) == pytest.approx(6.0)
@@ -568,7 +577,7 @@ def test_accum_totals_keep_catalog_steps_beside_instant_fields(tmp_path, mod, fe
         )
     written = xr.open_zarr(out, consolidated=True)
     assert (written["step"].values / np.timedelta64(1, "h")).tolist() == [6, 12, 18]
-    assert float(written["total_precipitation_surface"].min()) == 0.0
+    assert float(written["precip"].min()) == 0.0
 
 
 def test_lead0_kept_when_any_requested_field_is_finite(tmp_path, mod, fetch):
@@ -671,7 +680,7 @@ def test_still_publishing_tail_leads_dropped_and_reported(tmp_path, mod, fetch, 
     assert "no data after catalog lead 6 h (of 12 h" in err
     hours = (written["step"].values / np.timedelta64(1, "h")).tolist()
     assert hours == [0, 3]
-    assert not bool(written["precipitation_surface"].isnull().any())
+    assert not bool(written["precip"].isnull().any())
 
 
 def test_init_with_no_data_exits_1(tmp_path, mod, fetch):
@@ -772,7 +781,7 @@ def test_max_lead_keeps_end_labelled_intervals_that_end_by_it(tmp_path, mod, fet
     written = _fetch_forecast(tmp_path, mod, fetch, ds, "-v", "precip", "--max-lead", "6h")
     assert (written["step"].values / np.timedelta64(1, "h")).tolist() == [0, 3]
     np.testing.assert_array_equal(
-        written["precipitation_surface"].values, ds["precipitation_surface"].values[0, 1:3]
+        written["precip"].values, ds["precipitation_surface"].values[0, 1:3]
     )
 
 
@@ -1085,10 +1094,10 @@ def test_provider_accumulations_become_per_step_rates(
     ds = _accum_forecast_ds(name, hours, totals)
     ds[name].attrs.update(units="kg m-2", step_type="accum", standard_name="precipitation_amount")
     written = _fetch_forecast(tmp_path, mod, fetch, ds, "-v", "precip")
-    assert written[name].attrs["units"] == "mm day-1"
+    assert written["precip"].attrs["units"] == "mm day-1"
     # Lead L's amount covers (previous lead, L]; relabelled to the interval start.
     assert (written["step"].values / np.timedelta64(1, "h")).tolist() == hours[:-1]
-    np.testing.assert_allclose(written[name].values[:, 0, 0], rates)
+    np.testing.assert_allclose(written["precip"].values[:, 0, 0], rates)
 
 
 def test_analysis_bucket_precip_is_refused(tmp_path, mod, fetch, capsys):
@@ -1131,7 +1140,7 @@ def test_averaged_with_instant_fields_on_even_leads_end_each_cell(tmp_path, mod,
     written = _fetch_forecast(tmp_path, mod, fetch, ds, "-v", "precip", "-v", "t2m")
     bounds = (written["step_bounds"].values / np.timedelta64(1, "h")).tolist()
     assert bounds == [[-6, 0], [0, 6], [6, 12], [12, 18]]
-    assert "data_interval" not in written["precipitation_surface"].attrs
+    assert "data_interval" not in written["precip"].attrs
 
 
 def _mrms_like_analysis_ds(names=("precipitation_surface",)):
@@ -1174,9 +1183,7 @@ def test_end_labelled_analysis_relabelled_to_interval_start(tmp_path, mod, fetch
     written = xr.open_zarr(out, consolidated=True)
     expected = np.datetime64("2026-01-01T00", "ns") + np.arange(24) * np.timedelta64(1, "h")
     np.testing.assert_array_equal(written["time"].values, expected)
-    np.testing.assert_allclose(
-        written["precipitation_surface"].values[:, 0, 0], np.arange(1.0, 25.0)
-    )
+    np.testing.assert_allclose(written["precip"].values[:, 0, 0], np.arange(1.0, 25.0))
 
 
 def test_end_labelled_analysis_with_instant_fields_exits_2(tmp_path, mod, fetch):
@@ -1201,3 +1208,17 @@ def test_end_labelled_analysis_with_instant_fields_exits_2(tmp_path, mod, fetch)
             str(tmp_path / "out.zarr"),
         )
     assert exc.value.code == 2
+
+
+def test_unknown_variables_are_all_named(tmp_path, mod, fetch, capsys):
+    state = {"ds": _forecast_catalog_ds(), "shape": "forecast"}
+    with patch.object(mod, "_open_dataset", return_value=state), pytest.raises(SystemExit):
+        run_skill(
+            fetch,
+            "--dataset", "test-forecast",
+            "--date", "2026-01-01",
+            "-v", "foo",
+            "-v", "bar",
+            "-o", str(tmp_path / "out.zarr"),
+        )  # fmt: skip
+    assert "not in test-forecast: foo, bar." in capsys.readouterr().err

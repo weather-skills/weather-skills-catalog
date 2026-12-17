@@ -6,11 +6,6 @@ compatibility: Requires Python 3.12 and uv. Fetches over HTTPS from ncics.org; n
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py *)
 metadata:
   catalog-group: figure
-  availability:
-    shape: latest
-    policy: none
-    lag_days: 0
-    note: Omit --date for the live overwritten image (typically daily). --date reads /pub/mjo/archive/YYYY/YYYY-MM-DD/v2/ (typically weekly snapshots; v2 PNGs from mid-2017).
 ---
 
 # ncics-mjo-png

@@ -25,8 +25,8 @@ grid and are rejected (see below).
 |---|---|---|---|
 | `noaa-gefs-forecast-35-day` | ensemble forecast | `init_time, ensemble_member, lead_time, latitude, longitude` | 31 |
 | `ecmwf-ifs-ens-forecast-15-day-0-25-degree` | ensemble forecast | `init_time, lead_time, ensemble_member, latitude, longitude` | 51 |
-| `ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree` | ensemble forecast | `init_time, lead_time, ensemble_member, latitude, longitude` | 101 |
-| `ecmwf-ifs-ens-forecast-46-day-6-hourly-1-5-degree` | ensemble forecast | `init_time, lead_time, ensemble_member, latitude, longitude` | 101 |
+| `ecmwf-ifs-subs-forecast-46-day-daily-1-5-degree` | ensemble forecast | `init_time, lead_time, ensemble_member, latitude, longitude` | 101 |
+| `ecmwf-ifs-subs-forecast-46-day-6-hourly-1-5-degree` | ensemble forecast | `init_time, lead_time, ensemble_member, latitude, longitude` | 101 |
 | `ecmwf-aifs-ens-forecast` | ensemble forecast | `init_time, lead_time, ensemble_member, latitude, longitude` | 51 |
 | `google-weathernext2-forecast-operational-virtual`, `google-weathernext2-forecast-historical-virtual` | ensemble forecast | `init_time, ensemble_member, lead_time, y, x` (`y`/`x` renamed to `latitude`/`longitude`) | 64 |
 | `google-weathernext3-forecast-15-day-0-1-degree-virtual`, `google-weathernext3-forecast-15-day-0-05-degree-virtual`, `google-weathernext3-forecast-48-hour-0-1-degree-virtual`, `google-weathernext3-forecast-48-hour-0-05-degree-virtual` | forecast (ensemble statistics) | `init_time, statistic, lead_time, y, x` (`y`/`x` renamed to `latitude`/`longitude`) | — (mean, p10–p90) |
@@ -88,8 +88,8 @@ opens that group and renames the dim to `vertical`.
 | Dataset | Pressure-level fields |
 |---|---|
 | `ecmwf-ifs-ens-forecast-15-day-0-25-degree`, `ecmwf-aifs-ens-forecast`, `ecmwf-aifs-single-forecast` | `temperature_{850,925}hpa`, `geopotential_height_{500,850,925}hpa` |
-| `ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree` | `group=pressure_level`: `temperature`, `geopotential_height`, `wind_u`, `wind_v`, `vertical_velocity`, `specific_humidity` on 10 levels |
-| `ecmwf-ifs-ens-forecast-46-day-6-hourly-1-5-degree` | none (surface only: precip, 10 m wind, 6 h max/min 2 m temperature) |
+| `ecmwf-ifs-subs-forecast-46-day-daily-1-5-degree` | `group=pressure_level`: `temperature`, `geopotential_height`, `wind_u`, `wind_v`, `vertical_velocity`, `specific_humidity` on 10 levels |
+| `ecmwf-ifs-subs-forecast-46-day-6-hourly-1-5-degree` | none (surface only: precip, 10 m wind, 6 h max/min 2 m temperature) |
 | `noaa-gefs-forecast-35-day`, `noaa-gefs-analysis` | `geopotential_height_500hpa` only |
 | `noaa-gfs-forecast`, `noaa-gfs-analysis`, `dwd-icon-eu-forecast-5-day`, WeatherNext 2 and 3, IMERG, CHIRPS, MRMS | none |
 

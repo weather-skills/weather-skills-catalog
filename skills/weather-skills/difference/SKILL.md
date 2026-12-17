@@ -11,7 +11,7 @@ metadata:
 
 # difference
 
-Writes A − B for each data variable the two inputs share.
+Writes A − B for each data variable the two inputs share. To set values to NaN where another Zarr has none, use `mask --valid-in`.
 
 ## Usage
 

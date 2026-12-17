@@ -1,8 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
-#   "dynamical-catalog==1.0.1",
+#   "weather-skills-core>=0.4.2",
 #   "ecmwf-datastores-client==0.4.2",
 #   "requests",
 #   "cfgrib",
@@ -27,9 +26,7 @@ from typing import NamedTuple
 from weather_skills_core import DataError, UsageError, weather_skill
 from weather_skills_core.cf import stamp_cf_attrs
 from weather_skills_core.standard_utils import (
-    bbox_subset,
     ensure_normalized_longitude,
-    np_to_date,
     require_env,
 )
 from weather_skills_core.units import (
@@ -40,7 +37,7 @@ from weather_skills_core.units import (
 )
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.14"
+_SKILL_VERSION = "0.0.15"
 
 _PROBE_POLL_SECONDS = 30
 _PROBE_POLL_MAX_SECONDS = 3600
@@ -197,66 +194,6 @@ VARIABLES: dict[str, _Var] = {
 }
 DEFAULT_VARIABLES = ["precip"]
 
-# dynamical.org ECMWF ER / S2S 46-day product. Inits start 2026-01-01; still
-# ~2-day embargo. Prefer this over ECDS when every requested field maps.
-_DATASET = "ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree"
-_STAGING_CATALOG = "https://stac-staging.dynamical.org/catalog.json"
-_CATALOG_START = dt.date(2026, 1, 1)
-_PRESSURE_GROUP = "pressure_level"
-_DROP_COORDS = (
-    "valid_time",
-    "expected_forecast_length",
-    "ingested_forecast_length",
-    "spatial_ref",
-)
-
-# S2S short name → catalog field. Catalog fluxes are daily-mean W m-2 (ECDS: J m-2
-# since init). 6-hour max/min, static masks, ocean, and pv stay on ECDS.
-_CATALOG_SURFACE = {
-    "precip": "precipitation_surface",
-    "t2m": "average_temperature_2m",
-    "sst": "sea_surface_temperature",
-    "d2m": "average_dew_point_temperature_2m",
-    "u10": "wind_u_10m",
-    "v10": "wind_v_10m",
-    "msl": "pressure_reduced_to_mean_sea_level",
-    "cape": "average_convective_available_potential_energy_surface",
-    "tcw": "total_column_water_atmosphere",
-    "skt": "skin_temperature_surface",
-    "tcc": "total_cloud_cover_atmosphere",
-    "sp": "pressure_surface",
-    "sd": "snow_water_equivalent_surface",
-    "rsn": "snow_density_surface",
-    "asn": "snow_albedo_surface",
-    "sm20": "soil_moisture_0_20cm",
-    "sm100": "soil_moisture_0_100cm",
-    "st20": "soil_temperature_0_20cm",
-    "st100": "soil_temperature_0_100cm",
-    "ci": "sea_ice_area_fraction",
-    "cp": "precipitation_convective_surface",
-    "sf": "snowfall_water_equivalent_rate_surface",
-    "ewss": "eastward_turbulent_surface_stress",
-    "nsss": "northward_turbulent_surface_stress",
-    "ro": "runoff_water_equivalent_surface",
-    "sro": "runoff_surface",
-    "ssrd": "downward_short_wave_radiation_flux_surface",
-    "ssr": "net_short_wave_radiation_flux_surface",
-    "strd": "downward_long_wave_radiation_flux_surface",
-    "str": "net_long_wave_radiation_flux_surface",
-    "ttr": "net_long_wave_radiation_flux_top_of_atmosphere",
-    "sshf": "downward_sensible_heat_flux_surface",
-    "slhf": "downward_latent_heat_flux_surface",
-}
-_CATALOG_PRESSURE = {
-    "gh": "geopotential_height",
-    "t": "temperature",
-    "u": "wind_u",
-    "v": "wind_v",
-    "w": "vertical_velocity",
-    "q": "specific_humidity",
-}
-_CATALOG_TO_SHORT = {v: k for k, v in {**_CATALOG_SURFACE, **_CATALOG_PRESSURE}.items()}
-
 # cfgrib / S2S abbreviations and other names accepted for a canonical `-v` token.
 _GRIB_EXTRAS = {
     "tp": "precip",
@@ -323,183 +260,6 @@ def _resolve_variables(raw: list | None) -> list[str]:
             seen.add(name)
             resolved.append(name)
     return resolved
-
-
-def _catalog_covers(init: dt.date, names: list[str]) -> bool:
-    if init < _CATALOG_START:
-        return False
-    return all(name in _CATALOG_SURFACE or name in _CATALOG_PRESSURE for name in names)
-
-
-def _use_staging_catalog() -> None:
-    import dynamical_catalog
-
-    os.environ["DYNAMICAL_STAC_CATALOG_URL"] = _STAGING_CATALOG
-    dynamical_catalog.clear_cache()
-
-
-def _ensure_catalog() -> None:
-    """Prefer production; fall through to staging until the 46-day product is promoted."""
-    import dynamical_catalog
-
-    if _DATASET in dynamical_catalog.list():
-        return
-    _use_staging_catalog()
-    ids = dynamical_catalog.list()
-    if _DATASET not in ids:
-        raise DataError(
-            f"{_DATASET} is not in the dynamical.org catalog "
-            f"(tried production and staging). Available: {', '.join(ids)}"
-        )
-
-
-def _open_catalog(group: str | None = None):
-    import dynamical_catalog
-
-    kwargs: dict = {"chunks": None}
-    if group:
-        kwargs["group"] = group
-    try:
-        _ensure_catalog()
-        return dynamical_catalog.open(_DATASET, **kwargs)
-    except DataError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise DataError(
-            f"could not open {_DATASET} from the dynamical.org catalog ({exc})."
-        ) from None
-
-
-def _catalog_latest_init() -> dt.date | None:
-    import numpy as np
-
-    try:
-        ds = _open_catalog()
-    except Exception:
-        return None
-    if ds.sizes.get("init_time", 0) == 0:
-        return None
-    return np_to_date(np.max(ds["init_time"].values))
-
-
-def _drop_empty_lead0(ds):
-    """Drop lead 0 when every requested field is all-NaN there, then reindex steps.
-
-    Catalog 24-hour surface statistics are NaN at init (no preceding day). ECDS
-    deaccumulation already writes `step=0` as the first 24 h, so shift remaining
-    leads down to match. Instant fields (winds, pressure, pressure-level) keep
-    lead 0.
-    """
-    import numpy as np
-
-    if "lead_time" not in ds.dims or ds.sizes["lead_time"] < 2:
-        return ds
-    first = ds.isel(lead_time=0)
-    for name in ds.data_vars:
-        if not bool(np.asarray(first[name].isnull().all())):
-            return ds
-    ds = ds.isel(lead_time=slice(1, None))
-    steps = np.arange(ds.sizes["lead_time"]) * np.timedelta64(1, "D")
-    return ds.assign_coords(lead_time=("lead_time", steps))
-
-
-def _standardize_catalog(ds):
-    """CF attrs + standard units. Catalog precip is already a rate."""
-    stamp_cf_attrs(ds)
-    if "precip" in ds.data_vars:
-        ds["precip"].attrs.setdefault("standard_name", "precipitation_flux")
-        ds["precip"].attrs.setdefault("long_name", "Total precipitation")
-    ds = ensure_normalized_longitude(ds)
-    out = ds
-    for name in list(ds.data_vars):
-        try:
-            out = to_standard_units(out, variables=[name])
-        except UsageError:
-            continue
-    for name in _KELVIN_TEMPS:
-        if name in out.data_vars:
-            out[name] = _to_celsius(out[name])
-    return stamp_data_interval(out)
-
-
-def _fetch_catalog(init: dt.date, bbox, names: list[str]):
-    import numpy as np
-    import xarray as xr
-
-    date_iso = init.isoformat()
-    surface = [name for name in names if name in _CATALOG_SURFACE]
-    pressure = [name for name in names if name in _CATALOG_PRESSURE]
-
-    pieces = []
-    if surface:
-        ds = _open_catalog()[[_CATALOG_SURFACE[name] for name in surface]]
-        pieces.append(ds)
-    if pressure:
-        pds = _open_catalog(group=_PRESSURE_GROUP)
-        pds = pds[[_CATALOG_PRESSURE[name] for name in pressure]]
-        if "pressure_level" in pds.dims:
-            pds = pds.rename({"pressure_level": "vertical"})
-            pds["vertical"].attrs.update(
-                units="hPa",
-                standard_name="air_pressure",
-                long_name="pressure",
-                positive="down",
-                axis="Z",
-            )
-        pieces.append(pds)
-    ds = pieces[0] if len(pieces) == 1 else xr.merge(pieces, compat="override")
-
-    ds = bbox_subset(ds, bbox, lat_dim="latitude", lon_dim="longitude")
-
-    inits = ds["init_time"].values
-    init_target = np.datetime64(f"{date_iso}T00:00:00").astype(inits.dtype)
-
-    def _no_init() -> DataError:
-        return DataError(
-            f"{_DATASET} has no {date_iso} 00 UTC init; available init range is "
-            f"{np_to_date(inits.min()).isoformat()}..{np_to_date(inits.max()).isoformat()}."
-        )
-
-    if init_target not in inits:
-        raise _no_init()
-    try:
-        ds = ds.sel(init_time=init_target)
-    except KeyError:
-        raise _no_init() from None
-
-    drop = [c for c in _DROP_COORDS if c in ds.coords or c in ds]
-    if drop:
-        ds = ds.drop_vars(drop)
-    ds = _drop_empty_lead0(ds)
-    rename = {"lead_time": "step"}
-    if "ensemble_member" in ds.dims:
-        rename["ensemble_member"] = "number"
-    ds = ds.rename(rename)
-    if "init_time" in ds.coords or "init_time" in ds:
-        ds = ds.assign_coords(time=ds["init_time"]).drop_vars("init_time")
-
-    rename_vars = {
-        name: _CATALOG_TO_SHORT[name]
-        for name in ds.data_vars
-        if name in _CATALOG_TO_SHORT and _CATALOG_TO_SHORT[name] != name
-    }
-    if rename_vars:
-        ds = ds.rename(rename_vars)
-    missing = [name for name in names if name not in ds.data_vars]
-    if missing:
-        have = ", ".join(ds.data_vars) if list(ds.data_vars) else "none"
-        raise DataError(f"{_DATASET} did not contain {', '.join(missing)} (opened: {have}).")
-    ds = ds[names]
-    # Daily means fetched with instant fields keep lead 0, where each mean ends:
-    # every cell is [previous lead, s).
-    empty = [name for name in ds.data_vars if bool(ds[name].isel(step=0).isnull().all())]
-    if empty and len(empty) < len(ds.data_vars) and ds.sizes["step"] > 1:
-        leads = ds["step"].values
-        starts = np.concatenate([[leads[0] - (leads[1] - leads[0])], leads[:-1]])
-        ds = ds.assign_coords(step_bounds=(("step", "nv"), np.stack([starts, leads], axis=1)))
-        ds["step"].attrs["bounds"] = "step_bounds"
-    ds.attrs.update(Conventions="CF-1.13", weather_skills_source="ecmwf-s2s")
-    return _standardize_catalog(ds)
 
 
 def _request_group_key(name: str) -> tuple:
@@ -750,21 +510,16 @@ def _is_s2s_embargo_error(exc: BaseException) -> bool:
     metavar="IDENT",
     probe=True,
     help=(
-        "Print the latest init date (YYYY-MM-DD) on dynamical.org on stdout and exit. "
-        "Does not download fields. IDENT is ignored."
+        "Print the latest init date (YYYY-MM-DD) ECDS serves, today minus the 2-day "
+        "embargo, on stdout and exit. Does not download fields. IDENT is ignored."
     ),
 )
 def fetch(bbox, date, variable, probe_latest, **kwargs):
     """Fetch an ECMWF S2S (46-day) ensemble forecast for one init date as a weather-skills Zarr."""
     if probe_latest is not None:
-        found = _catalog_latest_init()
-        if found is not None:
-            print(found.isoformat())
-            return
-        # Calendar fallback when the catalog is unreachable. 2-day embargo;
-        # Mon/Thu only before 2023-06-27.
+        # 2-day embargo; Mon/Thu only before the first daily forecast on 2023-06-28.
         day = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=2)
-        if day < dt.date(2023, 6, 27):
+        if day < dt.date(2023, 6, 28):
             while day.weekday() not in (0, 3):
                 day -= dt.timedelta(days=1)
         print(day.isoformat())
@@ -773,14 +528,6 @@ def fetch(bbox, date, variable, probe_latest, **kwargs):
     date_iso = date.isoformat()
     area = list(bbox)
     names = _resolve_variables(variable)
-
-    if _catalog_covers(date, names):
-        print(
-            f"Fetching ECMWF S2S from dynamical:{_DATASET} "
-            f"for area={area} date={date_iso} variables={','.join(names)}",
-            file=sys.stderr,
-        )
-        return _fetch_catalog(date, bbox, names)
 
     mixed = sorted(_ACCUMULATED.intersection(names))
     if "precip" in names and mixed:
@@ -852,23 +599,20 @@ def fetch(bbox, date, variable, probe_latest, **kwargs):
             try:
                 if all(r.results_ready for r in remotes):
                     break
-            except ProcessingFailedError as exc:
-                if _is_s2s_embargo_error(exc):
-                    raise DataError(
-                        f"init {date_iso} is inside the 2-day S2S real-time embargo "
-                        f"(access-restricted) ({exc}); use an older init date."
-                    ) from None
-                raise DataError(
-                    f"ECDS reported no data for init {date_iso} ({exc}); "
-                    "there may be no published S2S real-time forecast for that date "
-                    "(daily since 2023-06-27; Mondays/Thursdays only before then), "
-                    "or the init is not yet available — try another date."
-                ) from None
             except Exception as exc:  # noqa: BLE001
                 if _is_s2s_embargo_error(exc):
                     raise DataError(
                         f"init {date_iso} is inside the 2-day S2S real-time embargo "
                         f"(access-restricted) ({exc}); use an older init date."
+                    ) from None
+                # A failed job arrives as ProcessingFailedError or as an HTTP error
+                # whose body carries MARS's no-data message.
+                if isinstance(exc, ProcessingFailedError) or "MarsNoDataError" in str(exc):
+                    raise DataError(
+                        f"ECDS reported no data for init {date_iso} ({exc}); "
+                        "there may be no published S2S real-time forecast for that date "
+                        "(daily from 2023-06-28; Mondays/Thursdays only before then), "
+                        "or the init is not yet available — try another date."
                     ) from None
                 raise DataError(
                     f"polling ECDS job for init {date_iso} failed ({exc}); "

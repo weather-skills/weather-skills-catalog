@@ -1,0 +1,160 @@
+<!--
+  Decision brief template (A4, 2–4 pages). Copy it, fill it in, and pass it to --html.
+  - Replace every [BRACKETED] placeholder. Delete any section you don't need.
+  - Order: bottom line, key numbers, recommendations per audience, evidence, limitations.
+  - Verdict tags: class "tag go" (use / do), "tag care" (use with care), "tag stop" (don't / not yet).
+  - Every number in the bottom line and recommendations should appear in the Evidence table or a figure.
+  - Confidential? Add <span class="conf">Confidential</span> · before "Decision brief" in the masthead.
+  - Figure paths are relative to the working directory; figures number themselves.
+-->
+<title>[SHORT TITLE] Decision Brief</title>
+<style>
+  :root {
+    --ink: #1c1f22; --muted: #5d656c; --rule: #dcdfe2;
+    --accent: #5a2e12;                         /* headings, key numbers */
+    --panel: #a5cdcc; --panel-tint: #eef6f6;   /* bottom-line panel */
+    --warn: #bc7d4a;  --warn-tint: #f8efe7;    /* caveat, "with care" */
+    --good: #437a12;  --good-tint: #ebf3e3;    /* "use", method note */
+    --bad: #9b1830;   --bad-tint: #f8e7ea;     /* "not yet", confidential */
+    --serif: "Iowan Old Style", Charter, Palatino, Georgia, serif;
+    --sans: -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  @page { size: A4; margin: 16mm 16mm 18mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-sizing: border-box; }
+  body { font: 10pt/1.55 var(--sans); color: var(--ink); counter-reset: fig; }
+  @media screen { body { max-width: 210mm; padding: 14mm 16mm; } }
+
+  /* Masthead */
+  .masthead { display: flex; justify-content: flex-end; padding-bottom: 5pt; margin-bottom: 18pt; border-bottom: 3pt solid var(--panel); }
+  .eyebrow { font: 600 8pt var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+  .conf { color: var(--bad); font-weight: 700; letter-spacing: .06em; }
+
+  /* Title block */
+  h1 { font: 600 25pt/1.12 var(--serif); color: var(--ink); margin: 0 0 6pt; padding: 0; border: 0; letter-spacing: -.01em; }
+  .deck { font: 12pt/1.45 var(--serif); color: var(--muted); margin: 0 0 9pt; max-width: 150mm; }
+  .meta { font-size: 8.5pt; color: var(--muted); margin: 0 0 3pt; }
+  .meta span { white-space: nowrap; }
+  .meta span + span::before { content: "\00b7"; margin: 0 6pt; color: #b5bbc0; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  .made { font-size: 8.5pt; color: var(--muted); margin: 0 0 16pt; }
+  .made a { color: var(--good); font-weight: 600; text-decoration: none; }
+
+  /* Bottom line */
+  .bottomline { background: var(--panel-tint); border-top: 3pt solid var(--panel); padding: 10pt 14pt 6pt; margin: 0 0 14pt; break-inside: avoid; }
+  .verdicts { list-style: none; padding: 0; margin: 6pt 0 0; }
+  .verdicts li { display: grid; grid-template-columns: 26mm 1fr; gap: 10pt; margin: 0 0 8pt; }
+  .verdicts b { display: block; font: 600 11pt/1.35 var(--serif); }
+  .tag { display: inline-block; justify-self: start; align-self: start; margin-top: 2pt; padding: 1.5pt 6pt; border-radius: 2pt;
+         font: 700 7pt var(--sans); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+  .tag.go { background: var(--good-tint); color: var(--good); }
+  .tag.care { background: var(--warn-tint); color: #8a5428; }
+  .tag.stop { background: var(--bad-tint); color: var(--bad); }
+
+  /* Key numbers */
+  .stats { display: flex; margin: 0 0 14pt; break-inside: avoid; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+  .stats div { flex: 1; padding: 8pt; }
+  .stats div + div { border-left: 1px solid var(--rule); }
+  .stats strong { display: block; font: 600 16pt/1.15 var(--serif); color: var(--accent); white-space: nowrap; }
+  .stats span { display: block; font-size: 8.5pt; line-height: 1.35; color: var(--muted); margin-top: 2pt; }
+
+  .caveat { background: var(--warn-tint); border-left: 3pt solid var(--warn); padding: 7pt 11pt; margin: 0 0 6pt; font-size: 9pt; break-inside: avoid; }
+  .method { background: var(--good-tint); border-left: 3pt solid var(--good); padding: 7pt 11pt; margin: 14pt 0 6pt; font-size: 9pt; break-inside: avoid; }
+  .method a { color: var(--good); font-weight: 600; }
+
+  /* Sections */
+  h2 { font: 600 14pt/1.25 var(--serif); color: var(--ink); margin: 20pt 0 8pt; padding: 7pt 0 0; border: 0; border-top: 1px solid var(--ink); break-after: avoid; }
+  h2 .eyebrow { display: block; margin-bottom: 1pt; }
+
+  /* Numbered recommendations */
+  ol.recs { list-style: none; counter-reset: rec; padding: 0; margin: 0; }
+  ol.recs li { counter-increment: rec; position: relative; padding-left: 24pt; margin: 0 0 8pt; break-inside: avoid; }
+  ol.recs li::before { content: counter(rec); position: absolute; left: 0; top: 0; width: 16pt; height: 16pt; border-radius: 50%;
+                       background: var(--accent); color: #fff; font: 700 8pt/16pt var(--sans); text-align: center; }
+
+  /* Evidence table */
+  table { border-collapse: collapse; width: 100%; margin: 4pt 0 12pt; font-size: 9pt; }
+  tr { break-inside: avoid; }
+  th, td { border: 0; }
+  th { text-align: left; font: 700 7.5pt var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+       background: none; padding: 0 8pt 5pt 0; border-bottom: 1.5px solid var(--ink); }
+  td { padding: 6pt 8pt 6pt 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  td:first-child { font-weight: 600; }
+  td:last-child { color: var(--muted); font-size: 8.5pt; }
+
+  /* Figures */
+  figure { margin: 10pt 0 14pt; text-align: left; break-inside: avoid; counter-increment: fig; }
+  figure img { display: block; max-width: 100%; max-height: 105mm; margin: 0 auto 5pt; }
+  figcaption { font-size: 8.5pt; color: var(--muted); margin: 0; border-top: 1px solid var(--rule); padding-top: 4pt; }
+  figcaption::before { content: "Figure " counter(fig) "  "; font-weight: 700; color: var(--ink); }
+
+  /* Limitations */
+  ul.limits { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6pt 16pt; font-size: 9pt; }
+  ul.limits li { border-top: 1px solid var(--rule); padding-top: 4pt; break-inside: avoid; }
+  ul.limits b { display: block; }
+
+  .pb { break-before: page; }
+  .note { font-size: 8.5pt; color: var(--muted); margin-top: 14pt; }
+  .foot { font-size: 7.5pt; color: #8a9197; border-top: 1px solid var(--rule); margin-top: 18pt; padding-top: 4pt; }
+</style>
+
+<header class="masthead"><span class="eyebrow">Decision brief</span></header>
+
+<h1>[Topic]: [the decision in a few words]</h1>
+<p class="deck">[One sentence: who the recommendations are for, what was evaluated, over what period, against which references.]</p>
+<p class="meta"><span>Prepared by <b>[AUTHOR]</b></span> <span>Analysis dates <b>[DATES]</b></span></p>
+<p class="made">All graphs, numbers and analyses were produced entirely with expert-reviewed <a href="#method">Weather Skills tools</a>; no AI-written code was used for this analysis.</p>
+
+<!-- Bottom line: 2–4 verdicts. Each: a tag, a one-line verdict, then the key numbers behind it. -->
+<section class="bottomline">
+  <span class="eyebrow">Bottom line</span>
+  <ul class="verdicts">
+    <li><span class="tag go">Use</span><div><b>[Headline finding 1.]</b>[Key numbers and comparison that support it.]</div></li>
+    <li><span class="tag care">With care</span><div><b>[Headline finding 2.]</b>[Key numbers and comparison that support it.]</div></li>
+    <li><span class="tag stop">Not yet</span><div><b>[Headline finding 3.]</b>[Key numbers and comparison that support it.]</div></li>
+  </ul>
+</section>
+
+<!-- Optional: 2–4 numbers a reader should remember. -->
+<div class="stats">
+  <div><strong>[0.67]</strong><span>[What the number is, and compared with what]</span></div>
+  <div><strong>[1.4×]</strong><span>[What the number is, and compared with what]</span></div>
+  <div><strong>[−26%]</strong><span>[What the number is, and compared with what]</span></div>
+</div>
+
+<!-- Optional: the one caveat a reader must know before trusting the numbers. -->
+<p class="caveat"><b>Caveat on [METHOD].</b> [What the comparison actually measures, how that can bias the results, and how large the effect is.]</p>
+
+<!-- One section per audience. Each item: a bold imperative, then the evidence and its scope. -->
+<h2><span class="eyebrow">Recommendations</span>For [AUDIENCE 1]</h2>
+<ol class="recs">
+  <li><b>[Action.]</b> [Evidence, with numbers, and where it applies.]</li>
+  <li><b>[Action.]</b> [Evidence, with numbers, and where it applies.]</li>
+</ol>
+
+<h2><span class="eyebrow">Recommendations</span>For [AUDIENCE 2]</h2>
+<ol class="recs">
+  <li><b>[Action.]</b> [Evidence, with numbers, and where it applies.]</li>
+  <li><b>[Action.]</b> [Evidence, with numbers, and where it applies.]</li>
+</ol>
+
+<h2><span class="eyebrow">Evidence</span>What the analysis shows</h2>
+<table>
+<tr><th style="width:28%">Question</th><th>Finding</th><th style="width:24%">Basis</th></tr>
+<tr><td>[Question the analysis answers?]</td><td>[Answer with numbers.]</td><td>[Data, sample size, period]</td></tr>
+<tr><td>[Question the analysis answers?]</td><td>[Answer with numbers.]</td><td>[Data, sample size, period]</td></tr>
+</table>
+<!-- One <figure> per plot. Captions: what is shown, then the takeaway. -->
+<figure><img src="[figs/figure.png]" alt="[Short description]"><figcaption>[What is plotted, data and period.] [The takeaway in one sentence.]</figcaption></figure>
+
+<h2><span class="eyebrow">Limitations</span>What could change these conclusions</h2>
+<ul class="limits">
+  <li><b>[Limitation.]</b>[How it could affect the conclusions.]</li>
+  <li><b>[Limitation.]</b>[How it could affect the conclusions.]</li>
+  <li><b>[Limitation.]</b>[How it could affect the conclusions.]</li>
+  <li><b>[Limitation.]</b>[How it could affect the conclusions.]</li>
+</ul>
+
+<!-- Optional: how the analysis was produced. -->
+<p class="method" id="method"><b>How this analysis was produced.</b> All graphs, numbers and analyses in this brief were produced entirely with <a href="https://weather-skills.org">Weather Skills</a> (weather-skills.org), a library of expert-reviewed, tested Python tools for fetching, processing, scoring and plotting weather and climate data. No AI-written code was used for this analysis: every step is a call to one of these reviewed tools. Each graph embeds its complete processing history (every data source, transformation and scoring step), so it can be audited or regenerated from that record.<br><b>Replicate it yourself.</b> You can rerun or extend this analysis with Weather Skills at <a href="https://weather-skills.org">weather-skills.org</a>: its provenance tool turns any graph's recorded history into a script that rebuilds it.</p>
+<p class="note">Full methods, all score tables and figures are in the accompanying report ([REPORT FILE]).</p>
+<footer class="foot">[SHORT TITLE] decision brief</footer>

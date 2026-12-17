@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/resolve.py *)
 metadata:
-  version: "0.0.12"
+  version: "0.0.13"
   catalog-group: agent-tooling
 ---
 
@@ -40,6 +40,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/resolve.py QUERY [--geojson PATH [--level adm
 - Use ISO3, region names, and sub-national keys whenever they fit; only leftover text goes to Nominatim. Read the `nominatim:` line to check the match. Make a landmark more specific by adding the country (`Lake Victoria, Kenya`).
 - River basins and catchments are not supported: Nominatim returns an unrelated basin (`Tana River basin` matches one in the Philippines). Use a basin GeoJSON from elsewhere. `kenya-tana_river` is the county.
 - Exits non-zero, printing nothing on stdout, for: lowercase 3-letter tokens or alpha-2 codes, unknown sub-national names (never sent to Nominatim), no Nominatim hit, a road match, or an area OSM stores only as a centre point (`Horn of Africa`). Pass an explicit bbox for those.
+- On `Nominatim found no matching place`, OpenStreetMap does not hold that place; other spellings rarely match. Ask the user for its coordinates or a nearby larger town instead of retrying.
 - `East Africa` is the full UN Eastern Africa subregion, including Madagascar, Mozambique and Zambia.
 
 ### Example

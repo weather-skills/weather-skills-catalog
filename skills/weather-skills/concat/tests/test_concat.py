@@ -294,3 +294,109 @@ def test_input_without_coverage_joins_as_complete(tmp_path, concat):
         "time",
     )
     np.testing.assert_allclose(xr.open_zarr(out)["aggregation_coverage"].values, [1.0, 3 / 7])
+
+
+def test_concat_obs_onto_every_member_of_a_daily_forecast(tmp_path, concat):
+    obs = make_gridded(n_time=3, start="2026-01-01", name="tp", fill=1.0)
+    obs["tp"].attrs.update(data_interval="1 day", aggregation_period="1 day")
+    fc = make_gridded(n_time=2, start="2026-01-04", name="tp", fill=2.0)
+    fc["tp"].attrs["data_interval"] = "1 day"
+    fc = fc.expand_dims(number=[0, 1, 2])
+    d1 = write_zarr(obs, tmp_path / "obs.zarr")
+    d2 = write_zarr(fc, tmp_path / "fc.zarr")
+    ds = xr.open_zarr(_run(concat, tmp_path, d1, d2, extra=("--dim", "time")))
+    assert ds.sizes["time"] == 5
+    assert ds.sizes["number"] == 3
+    tp = ds["tp"].isel(latitude=0, longitude=0).transpose("number", "time").values
+    assert (tp[:, :3] == 1.0).all()
+    assert (tp[:, 3:] == 2.0).all()
+
+
+def test_concat_refuses_daily_against_weekly_aggregation(tmp_path, concat):
+    weekly = make_gridded(start="2026-01-01")
+    weekly["precip"].attrs.update(data_interval="1 day", aggregation_period="7 day")
+    daily = make_gridded(start="2026-01-03")
+    daily["precip"].attrs["data_interval"] = "1 day"
+    d1 = write_zarr(weekly, tmp_path / "d1.zarr")
+    d2 = write_zarr(daily, tmp_path / "d2.zarr")
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, d1, d2, extra=("--dim", "time"))
+    assert exc.value.code == 2
+
+
+def test_concat_units_error_names_the_odd_input(tmp_path, concat, capsys):
+    paths = []
+    for i, units in enumerate(("mm day-1", "mm day-1", "1")):
+        ds = make_gridded(name="blend")
+        ds["blend"].attrs = {"units": units}
+        paths.append(write_zarr(ds, tmp_path / f"d{i}.zarr"))
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, *paths, extra=("--dim", "model", "--coords", "a,b,c"))
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert f"Fix input 3 ({paths[2]})" in err
+    assert "dimensionless" in err
+
+
+def test_concat_restores_a_single_time_label_as_a_dim(tmp_path, concat):
+    d1 = write_zarr(make_gridded(n_time=2, start="2026-01-01"), tmp_path / "d1.zarr")
+    d2 = write_zarr(make_gridded(n_time=1, start="2026-01-03").isel(time=0), tmp_path / "d2.zarr")
+    out = _run(concat, tmp_path, d1, d2, extra=("--dim", "time"))
+    times = xr.open_zarr(out)["time"].values.astype("datetime64[D]")
+    assert list(times) == [np.datetime64(f"2026-01-0{d}") for d in (1, 2, 3)]
+
+
+def test_concat_names_the_input_missing_the_dim(tmp_path, concat, capsys):
+    d1 = write_zarr(make_gridded(n_time=2), tmp_path / "d1.zarr")
+    d2 = write_zarr(make_gridded(n_time=1).isel(time=0, drop=True), tmp_path / "d2.zarr")
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, d1, d2, extra=("--dim", "time"))
+    assert exc.value.code == 2
+    assert f"Fix input 2 ({d2})" in capsys.readouterr().err
+
+
+def test_concat_alignment_error_names_the_dim_and_labels(tmp_path, concat, capsys):
+    paths = []
+    for name in ("ecmwf", "gefs"):
+        ds = make_gridded().expand_dims(model=[name])
+        paths.append(write_zarr(ds, tmp_path / f"{name}.zarr"))
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, *paths, extra=("--dim", "number"))
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "inputs differ along 'model'" in err
+    assert "['gefs']" in err
+    assert "--dim model" in err
+
+
+def test_concat_does_not_restore_a_forecast_init_as_time(tmp_path, concat, capsys):
+    obs = write_zarr(make_gridded(n_time=2, start="2026-01-01"), tmp_path / "obs.zarr")
+    fc = make_gridded(n_time=1, start="2026-01-03").isel(time=0)
+    fc = fc.expand_dims(step=np.array([1, 2], dtype="timedelta64[D]").astype("timedelta64[ns]"))
+    fc = write_zarr(fc, tmp_path / "fc.zarr")
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, obs, fc, extra=("--dim", "time"))
+    assert exc.value.code == 2
+    assert f"Fix input 2 ({fc})" in capsys.readouterr().err
+
+
+def test_concat_alignment_error_skips_a_broadcast_dim(tmp_path, concat, capsys):
+    ens = make_gridded(n_time=2, start="2026-01-01").expand_dims(number=[0, 1])
+    obs = make_gridded(n_time=2, start="2026-01-03", lats=(1.0, 2.0, 3.5))
+    paths = [write_zarr(ens, tmp_path / "ens.zarr"), write_zarr(obs, tmp_path / "obs.zarr")]
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, *paths, extra=("--dim", "time"))
+    assert exc.value.code == 2
+    assert "inputs differ along 'latitude'" in capsys.readouterr().err
+
+
+def test_concat_units_error_names_the_dimensionless_input_of_two(tmp_path, concat, capsys):
+    paths = []
+    for i, units in enumerate(("1", "mm")):
+        ds = make_gridded(name="blend")
+        ds["blend"].attrs = {"units": units}
+        paths.append(write_zarr(ds, tmp_path / f"d{i}.zarr"))
+    with pytest.raises(SystemExit) as exc:
+        _run(concat, tmp_path, *paths, extra=("--dim", "model", "--coords", "a,b"))
+    assert exc.value.code == 2
+    assert f"Fix input 1 ({paths[0]})" in capsys.readouterr().err

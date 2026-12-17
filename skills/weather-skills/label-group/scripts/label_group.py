@@ -1,17 +1,20 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
+#   "pandas",
 #   "shapely",
 # ]
 # ///
 """Add label coords to a Zarr: the region each cell or station lies in, or a time group."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import shapely
 from shapely.geometry import shape
 from weather_skills_core import Dataset, UsageError, weather_skill
@@ -21,7 +24,7 @@ from weather_skills_core.standard_dataset import detect_spatial_dims, names_for
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
 _SKILL_VERSION = "0.0.9"
 
-_TIME_PARTS = ("month", "year", "dayofyear")
+_TIME_PARTS = ("month", "year", "dayofyear", "hour")
 _INITIALS = "JFMAMJJASOND"
 # Stations outside every outline join the nearest unit this close (degrees, ~11 km): the
 # bundled 1:50m outlines cut corners, leaving coastal stations just offshore.
@@ -45,9 +48,16 @@ _SNAP_DEG = 0.1
 @weather_skill.argument(
     "--time",
     action="append",
-    help="month, year, dayofyear, or month groups like MAM,OND (repeatable; groups add up).",
+    help="month, year, dayofyear, hour, month groups like MAM,OND, or hour ranges like "
+    "00-03,03-06 (repeatable; groups add up).",
 )
-def label_group(ds, level, geojson, property, time, **kwargs):
+@weather_skill.argument(
+    "--utc-offset",
+    type=float,
+    default=0.0,
+    help="With --time: hours added to UTC before labelling, e.g. 3 for UTC+3 (default 0).",
+)
+def label_group(ds, level, geojson, property, time, utc_offset, **kwargs):
     """Add label coords to a Zarr: the region each cell or station lies in, or a time group."""
     if level is not None and geojson is not None:
         raise UsageError("pass --level or --geojson, not both")
@@ -55,6 +65,10 @@ def label_group(ds, level, geojson, property, time, **kwargs):
         raise UsageError("--geojson and --property go together")
     if level is None and geojson is None and not time:
         raise UsageError("pass at least one of --level, --geojson, --time")
+    if utc_offset and not time:
+        raise UsageError("--utc-offset goes with --time")
+    if not -12 <= utc_offset <= 14:
+        raise UsageError(f"--utc-offset must be between -12 and 14 hours, got {utc_offset:g}")
 
     if level is not None or geojson is not None:
         # Grid (lat/lon dims) or stations (1-D lat/lon coords on one station dim).
@@ -210,7 +224,8 @@ def label_group(ds, level, geojson, property, time, **kwargs):
             )
         tokens = [t.strip() for spec in time for t in spec.split(",") if t.strip()]
         parts = list(dict.fromkeys(t for t in tokens if t in _TIME_PARTS))
-        groups = list(dict.fromkeys(t for t in tokens if t not in _TIME_PARTS))
+        hour_ranges = list(dict.fromkeys(t for t in tokens if re.fullmatch(r"\d{1,2}-\d{1,2}", t)))
+        groups = list(dict.fromkeys(t for t in tokens if t not in _TIME_PARTS + tuple(hour_ranges)))
         # A step belongs to the period its cell starts in; a week can be labelled by its last day.
         bounds = (
             ds["time"].attrs.get("bounds") or ds["time"].encoding.get("bounds") or "time_bounds"
@@ -222,6 +237,15 @@ def label_group(ds, level, geojson, property, time, **kwargs):
             # Overlapping cells are rolling windows: each goes by its label (its anchor).
             if not (cells[order][1:, 0] < cells[order][:-1, 1]).any():
                 start = ds[bounds][:, 0]
+        if utc_offset:
+            # A step of a day or longer has no time of day to shift; it keeps its own day.
+            gaps = pd.to_timedelta(np.diff(np.sort(start.values)))
+            if gaps.size and gaps.min() >= pd.Timedelta(days=1):
+                raise UsageError(
+                    "--utc-offset needs steps shorter than a day; daily and longer steps keep "
+                    "the day they are stamped on"
+                )
+            start = start + pd.Timedelta(hours=utc_offset)
         month = start.dt.month.values
         group_label = np.full(month.shape, "", dtype=object)
         # Months of a group that crosses December before its first month.
@@ -237,8 +261,8 @@ def label_group(ds, level, geojson, property, time, **kwargs):
             if len(starts) != 1:
                 why = "matches more than one run of months" if starts else "is not a run of months"
                 raise UsageError(
-                    f"--time {token!r} {why}; pass month, year, dayofyear, or uppercase month "
-                    "initials like MAM,OND or DJF"
+                    f"--time {token!r} {why}; pass month, year, dayofyear, hour, uppercase "
+                    "month initials like MAM,OND or DJF, or hour ranges like 00-03,21-00"
                 )
             months = [(starts[0] + i) % 12 + 1 for i in range(len(token))]
             if taken & set(months):
@@ -248,7 +272,26 @@ def label_group(ds, level, geojson, property, time, **kwargs):
             group_label[in_group] = token
             begins_last_year |= in_group & (month < months[0])
 
-        for coord in parts + (["month_group"] if groups else []):
+        # An hour range START-END holds the hours START up to END (exclusive), wrapping past 24.
+        hour = start.dt.hour.values
+        hour_label = np.full(hour.shape, "", dtype=object)
+        taken = set()
+        for token in hour_ranges:
+            first, end = (int(h) for h in token.split("-"))
+            if first > 23 or end > 24 or first % 24 == end % 24:
+                raise UsageError(
+                    f"--time {token!r} is not an hour range; pass START-END with START in "
+                    "0..23 and END in 0..24, covering 1 to 23 hours, like 00-03 or 21-00"
+                )
+            hours = [(first + i) % 24 for i in range((end - first) % 24)]
+            if taken & set(hours):
+                raise UsageError(f"--time hour ranges share an hour ({','.join(hour_ranges)})")
+            taken |= set(hours)
+            hour_label[np.isin(hour, hours)] = token
+
+        for coord in (
+            parts + (["month_group"] if groups else []) + (["hour_group"] if hour_ranges else [])
+        ):
             if coord in ds.variables:
                 raise UsageError(f"{coord!r} already exists in the dataset")
             if coord == "year":
@@ -256,9 +299,13 @@ def label_group(ds, level, geojson, property, time, **kwargs):
                 values = start.dt.year.values - begins_last_year
             elif coord == "month_group":
                 values = group_label.astype(str)
+            elif coord == "hour_group":
+                values = hour_label.astype(str)
             else:
                 values = getattr(start.dt, coord).values
             ds = ds.assign_coords({coord: ("time", values)})
+            # summarize-dim rebuilds the labels from time and needs the offset to match them.
+            ds[coord].attrs["utc_offset_hours"] = utc_offset
     return ds
 
 

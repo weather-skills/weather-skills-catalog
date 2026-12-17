@@ -65,7 +65,7 @@ def test_human_format_shows_join_and_commit(tmp_path, provenance, capsys):
                     "hash": "aa",
                     "history": [
                         {
-                            "skill": "chirps-fetch",
+                            "skill": "rfe-fetch",
                             "version": "0.0.2",
                             "commit": "111111111111",
                             "args": {"bbox": "1/2/3/4"},
@@ -96,7 +96,7 @@ def test_human_format_shows_join_and_commit(tmp_path, provenance, capsys):
     captured = capsys.readouterr().out
     assert "difference (v0.0.2 @abc123def456)" in captured
     assert "input branch a (a.zarr)" in captured
-    assert "chirps-fetch (v0.0.2 @111111111111)" in captured
+    assert "rfe-fetch (v0.0.2 @111111111111)" in captured
     assert "input branch b (b.zarr)" in captured
     assert "dynamical-fetch (v0.0.2 @222222222222)" in captured
 
@@ -115,7 +115,7 @@ def test_script_pins_commit_and_reproduces_join(tmp_path, provenance, capsys):
                     "hash": "aa",
                     "history": [
                         {
-                            "skill": "chirps-fetch",
+                            "skill": "rfe-fetch",
                             "version": "0.0.2",
                             "commit": "aaaaaaaaaaaa",
                             "repo": "https://github.com/example/weather-skills",
@@ -147,7 +147,7 @@ def test_script_pins_commit_and_reproduces_join(tmp_path, provenance, capsys):
     captured = capsys.readouterr().out
     assert "$(_script https://github.com/example/weather-skills aaaaaaaaaaaa" in captured
     assert "$(_script https://github.com/example/weather-skills deadbeefcafebabe" in captured
-    assert "chirps-fetch" in captured
+    assert "rfe-fetch" in captured
     assert "dynamical-fetch" in captured
     assert "concat" in captured
     assert "--dim number" in captured
@@ -166,7 +166,7 @@ def test_check_accepts_stamped_join(tmp_path, provenance, capsys):
                     "hash": "aa",
                     "history": [
                         {
-                            "skill": "chirps-fetch",
+                            "skill": "rfe-fetch",
                             "version": "0.0.2",
                             "args": {},
                             "input": None,
@@ -200,18 +200,18 @@ def _script(provenance, path, capsys):
 
 def test_script_unpinned_step_runs_from_main(tmp_path, provenance, capsys):
     # Every step runs its script from a checkout, whatever the repo's CLI is called.
-    out = _stamp_history(tmp_path / "f.zarr", [_fetch("chirps-fetch")])
+    out = _stamp_history(tmp_path / "f.zarr", [_fetch("rfe-fetch")])
 
     captured = _script(provenance, out, capsys)
 
     repo = "https://github.com/weather-skills/weather-skills-catalog"
-    assert f'uv run --script "$(_script {repo} main chirps-fetch)"' in captured
+    assert f'uv run --script "$(_script {repo} main rfe-fetch)"' in captured
     assert "uvx" not in captured
 
 
 def test_script_helper_finds_pack_and_flat_layouts(tmp_path, provenance, capsys):
     # A skill is found at skills/<pack>/<skill> or skills/<skill>; a missing one fails.
-    out = _stamp_history(tmp_path / "f.zarr", [_fetch("chirps-fetch")])
+    out = _stamp_history(tmp_path / "f.zarr", [_fetch("rfe-fetch")])
     script = _script(provenance, out, capsys)
     helper = script[script.index("_script() {") : script.index("}\n") + 1]
     for name, layout in [("pack", "skills/weather-skills/a"), ("flat", "skills/a")]:
@@ -242,7 +242,7 @@ def test_script_helper_finds_pack_and_flat_layouts(tmp_path, provenance, capsys)
 def test_script_runs_other_repo_skill_from_checkout(tmp_path, provenance, capsys):
     repo = "https://github.com/example-org/other-skills"
     history = [
-        _fetch("chirps-fetch", commit="aaaa"),
+        _fetch("rfe-fetch", commit="aaaa"),
         {
             "skill": "make-map",
             "version": "0.0.2",
@@ -272,7 +272,7 @@ def test_script_emits_structured_args(tmp_path, provenance, capsys):
 
 def test_script_verify_join_uses_forecast_and_obs(tmp_path, provenance, capsys):
     parents = [
-        {"basename": n, "hash": "h", "history": [_fetch("chirps-fetch")]}
+        {"basename": n, "hash": "h", "history": [_fetch("rfe-fetch")]}
         for n in ("fc.zarr", "obs.zarr")
     ]
     history = [{"skill": "verify", "version": "0.0.2", "args": {}, "input": parents}]
@@ -336,7 +336,7 @@ def test_reads_html_and_jpeg_figures(tmp_path, provenance, capsys):
     from PIL import Image
     from weather_skills_core.provenance import stamp_figure
 
-    history = [_fetch("chirps-fetch", args={"bbox": "1/2/3/4", "workers": None})]
+    history = [_fetch("rfe-fetch", args={"bbox": "1/2/3/4", "workers": None})]
     html = tmp_path / "fig.html"
     html.write_text("<html><head></head><body></body></html>")
     jpg = tmp_path / "fig.jpg"
@@ -348,7 +348,7 @@ def test_reads_html_and_jpeg_figures(tmp_path, provenance, capsys):
         captured = capsys.readouterr().out
         run_skill(provenance, "-i", str(path), "--check")
 
-        assert "chirps-fetch" in captured
+        assert "rfe-fetch" in captured
         assert "bbox='1/2/3/4'" in captured
         assert "workers" not in captured
         assert "valid weather_skills_history" in capsys.readouterr().out
@@ -358,7 +358,7 @@ def test_reads_gif_pdf_and_svg_figures(tmp_path, provenance, capsys):
     from PIL import Image
     from weather_skills_core.provenance import stamp_figure
 
-    history = [_fetch("chirps-fetch", args={"bbox": "1/2/3/4", "title": "Rain <b>—</b> & wk 1"})]
+    history = [_fetch("rfe-fetch", args={"bbox": "1/2/3/4", "title": "Rain <b>—</b> & wk 1"})]
     gif = tmp_path / "fig.gif"
     Image.new("RGB", (200, 200)).save(gif)
     pdf = tmp_path / "fig.pdf"
@@ -380,7 +380,7 @@ def test_reads_gif_pdf_and_svg_figures(tmp_path, provenance, capsys):
 def test_reads_geojson_and_table_histories(tmp_path, provenance, capsys):
     from weather_skills_core.provenance import stamp_figure
 
-    history = [_fetch("chirps-fetch", args={"bbox": "1/2/3/4"})]
+    history = [_fetch("rfe-fetch", args={"bbox": "1/2/3/4"})]
     geo = tmp_path / "region.geojson"
     geo.write_text('{"type": "FeatureCollection", "features": []}')
     table = tmp_path / "rain.csv"
@@ -429,13 +429,13 @@ def test_script_keeps_recorded_input_flags(tmp_path, provenance, capsys):
 
 
 def test_script_links_recorded_input_to_upstream(tmp_path, provenance, capsys):
-    history = [_fetch("chirps-fetch"), _plot_step({"basename": "grid.zarr", "hash": "h"})]
+    history = [_fetch("rfe-fetch"), _plot_step({"basename": "grid.zarr", "hash": "h"})]
     out = _stamp_history(tmp_path / "rep.zarr", history)
 
     captured = _script(provenance, out, capsys)
 
     spec = """'{"data": [{"type": "heatmap", "z": "@G.precip"}]}'"""
-    assert 'chirps-fetch)" --output step1.zarr' in captured
+    assert 'rfe-fetch)" --output step1.zarr' in captured
     assert (
         'plot)" --const top=5 --input step1.zarr=G --input /x/coast.geojson=C '
         f"--spec {spec} --output rep.zarr"
@@ -493,7 +493,7 @@ def test_script_relinks_every_input_named_in_args(tmp_path, provenance, capsys):
             "reference_grid": "work/imerg_dek.zarr",
         },
         "input": [
-            {"basename": "chirps_dek.zarr", "hash": "h", "history": [_fetch("chirps-fetch")]},
+            {"basename": "chirps_dek.zarr", "hash": "h", "history": [_fetch("rfe-fetch")]},
             {"basename": "imerg_dek.zarr", "hash": "h", "history": [_fetch("imerg-fetch")]},
         ],
     }
@@ -503,7 +503,7 @@ def test_script_relinks_every_input_named_in_args(tmp_path, provenance, capsys):
 
     captured = _script(provenance, out, capsys)
 
-    assert 'chirps-fetch)" --output a.zarr' in captured
+    assert 'rfe-fetch)" --output a.zarr' in captured
     assert 'imerg-fetch)" --output b.zarr' in captured
     assert (
         'coarsen)" --input a.zarr --method conservative --reference-grid b.zarr --output step1.zarr'

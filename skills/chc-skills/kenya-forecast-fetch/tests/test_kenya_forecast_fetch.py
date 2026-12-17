@@ -414,6 +414,54 @@ def test_fetch_precip_downscaled_daily_opens_tif_and_writes_daily_rates(
         assert "number" not in ds.dims
 
 
+def test_fetch_precip_downscaled_daily_members_keeps_members(tmp_path, fetch_mod, monkeypatch):
+    """daily_downscaled_kenya_members.zarr: (number, step, lat, lon) daily amounts."""
+    out = tmp_path / "downscaled_daily_members.zarr"
+    tp = np.zeros((3, 4, 3, 2), dtype=np.float32)
+    tp += np.arange(3)[:, None, None, None] * 10 + np.arange(4)[None, :, None, None]
+    remote = xr.Dataset(
+        {"tp": (("number", "step", "latitude", "longitude"), tp)},
+        coords={
+            "number": np.arange(3),
+            "step": np.arange(1, 5) * np.timedelta64(1, "D").astype("timedelta64[ns]"),
+            "latitude": [2.0, 1.95, 1.90],
+            "longitude": [33.0, 33.05],
+            "time": np.datetime64("2026-11-30", "ns"),
+            "init": np.datetime64("2025-11-29", "ns"),
+            "surface": 0.0,
+            "year": 2026,
+        },
+    )
+    remote["tp"].attrs.update(units="kg m**-2", standard_name="unknown")
+    seen = {}
+    monkeypatch.setattr(fetch_mod, "_store_exists", lambda key: True)
+    monkeypatch.setattr(
+        fetch_mod, "_open_remote", lambda key: seen.setdefault("key", key) and remote.copy()
+    )
+
+    run_skill(
+        fetch_mod.fetch,
+        "--dataset",
+        "precip_downscaled_daily_members",
+        *("--date", "2026-11-30", "-o", str(out)),
+    )
+
+    assert seen["key"] == "2026-11-30/data/daily_downscaled_kenya_members.zarr"
+    with xr.open_zarr(out, consolidated=True) as ds:
+        assert ds["tp"].dims == ("step", "number", "latitude", "longitude")
+        assert not {"init", "surface", "year"} & set(ds.variables)
+        days = np.asarray(ds["step"].values).astype("timedelta64[D]").astype(int)
+        assert list(days) == [0, 1, 2, 3]
+        # Per-day amounts: values pass through, never deaccumulated.
+        np.testing.assert_allclose(
+            ds["tp"].isel(latitude=0, longitude=0).transpose("number", "step"), tp[:, :, 0, 0]
+        )
+        assert ds["tp"].attrs["units"] == "mm day-1"
+        assert ds["tp"].attrs["data_interval"] == "1 day"
+        assert "aggregation_period" not in ds["tp"].attrs
+        assert ds["tp"].attrs["standard_name"] == "lwe_precipitation_rate"
+
+
 def test_fetch_daily_vars_keeps_tcw_and_every_step(tmp_path, fetch_mod, monkeypatch):
     """``tcw`` (total column water, kg m-2) is not precip: no deaccumulation, no step loss."""
     out = tmp_path / "daily_vars_tcw.zarr"

@@ -20,7 +20,11 @@ Opens one archived CHC 0.4 degree forecast, `gs://sheerwater-datalake/ecmwf-0_4/
 uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py [--date YYYY-MM-DD] [--bbox N/W/S/E] [--max-lead 46D] [-v tp] -o OUT.zarr
 # Newest archived init date (no download)
 uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --probe-latest
+# Every archived init date, one per line (no download)
+uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --list-inits
 ```
+
+The archive has gaps. Before fetching several or past inits, run `--list-inits` once and pick dates from its output.
 
 ### Arguments
 - `--date` — init date. Default: the newest archived init. CHC posts init X at ~21 UTC on day X, and the archive copies it at ~03 UTC on X+1.
@@ -28,6 +32,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --probe-latest
 - `--variable`, `-v` — `tp` only (daily precipitation; `pr` and `precip` are accepted). Default `tp`. Anything else exits 2.
 - `--max-lead` — keep the lead days whose 24 h interval ends by this lead (pandas timedelta: `14D`, `336h`). Default `46D`, the whole forecast. Must be whole days.
 - `--probe-latest [IDENT]` — print the newest archived init date on stdout and exit. `IDENT` is ignored.
+- `--list-inits` — print every archived init date on stdout, one per line, oldest first, and exit. Incomplete stores are left out, so each date works as `--date`.
 - `--output`, `-o` — output Zarr, overwritten.
 
 ### Output
@@ -36,13 +41,12 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --probe-latest
 - `weather_skills_source = sheerwater-ecmwf-0_4:<YYYYMMDD>`; the `license` attr marks the data as licensed and private.
 
 ### Notes
-- Each init is a ~2.1 GB zarr store chunked as (101 members, 46 leads, 25 lat, 25 lon) cells. The skill reads only the chunks the bbox touches, concurrently: a Kenya-sized box is 4 chunks (~23 MB) for all 46 lead days. Since every chunk holds all lead days, `--max-lead` does not reduce the download, and a global read downloads the whole store.
 - An init with a complete zarr store (its root `zarr.json` is uploaded last) is read from it; otherwise the skill falls back to the archived `.daily.nc` (HDF5 chunks of one lead day each, read one after another over HTTP range requests, several times slower).
-- The archive holds one init per CHC init from when archiving began (CHC itself keeps each file only ~2 weeks). Earlier inits are not available.
+- The archive holds the inits that were copied from CHC, with days missing between them; `--list-inits` shows which are there. Inits from before archiving began are not available.
 - This is licensed ECMWF data. Keep the Zarr and any raw-field plots private; derived products (probabilities, anomalies) follow your data agreement.
 
 ### Errors
-- Exit 1 — no credentials, or access denied (the message lists the four ways to authenticate; nothing secret is printed); the init is not archived (the message gives the archived range); a transport failure while listing or reading (retry later).
+- Exit 1 — no credentials, or access denied (the message lists the four ways to authenticate; nothing secret is printed); the init is not archived (the message gives every archived date, as runs of consecutive days); a transport failure while listing or reading (retry later).
 - Exit 2 — an unknown `--variable`, a malformed or non-whole-day `--max-lead`, or a `--bbox` holding no grid cells.
 
 ### Example
@@ -52,5 +56,8 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --bbox 5.5/33.5/-5/42.5 --max-lead 1
 Writes the newest init's daily precipitation rates for the first two weeks over Kenya, all 101 members at 0.4 degree.
 
 ## Details
+
+### Store layout
+- Each init is a ~2.1 GB zarr store chunked as (101 members, 46 leads, 25 lat, 25 lon) cells. The skill reads only the chunks the bbox touches, concurrently: a Kenya-sized box is 4 chunks (~23 MB) for all 46 lead days. Since every chunk holds all lead days, `--max-lead` does not reduce the download, and a global read downloads the whole store.
 
 **Weekly totals and maps.** The output is a standard forecast Zarr, so the usual chain applies: `aggregate-temporal --period "7 day"`, then `convert-to-totals`, then `summarize-dim --dim number --method mean` (or `exceedance-probability` on the totals with members kept), then `plot` or `plot-compare-forecasts`. For a KMSA-style Kenya map use `chc-plot-theme --theme kmsa` and the outline from `resolve-chc-region`.

@@ -6,11 +6,6 @@ compatibility: Requires Python 3.12 and uv. Fetches over HTTPS from www.bom.gov.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py *)
 metadata:
   catalog-group: fetchers
-  availability:
-    shape: latest
-    policy: none
-    lag_days: 0
-    note: Observation PNGs and text files overwritten in place (weekly IOD / Niño; daily SOI). ACCESS-S forecast plumes and monthly JSON are dated in the outlooks archive (fortnightly, recently weekly).
 ---
 
 # iod-enso-fetch
@@ -51,7 +46,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --index INDEX --product forecast --p
 - `--output`, `-o` — PNG or Zarr path.
 
 ### Output
-- Figure: the BoM PNG with `weather_skills_history` in its metadata. Forecast figures are the plume of 99 members (grey), ensemble mean (green), and observations (black).
+- Figure: the BoM PNG with `weather_skills_history` in its metadata.
 - Observation data: `(time)` with one variable.
 
   | `--index` | Variable | Units | `time` is | Interval |
@@ -71,7 +66,6 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --index INDEX --product forecast --p
 - The 99 plume members exist only in the PNG; the Zarr holds the ensemble mean and category percentages.
 - The current month's mean can be NaN in the forecast table.
 - A CPC index (`roni`, `cpc-relative-nino3.4-monthly`, `cpc-relative-nino3.4-weekly`) with `--product forecast`, `--format figure`, or a non-`.zarr` `-o` exits 2.
-- Neighbouring RONI values share two months, so they are strongly autocorrelated; account for that when testing a correlation's significance.
 
 ### Example
 ```bash
@@ -97,3 +91,8 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --index iod --product forecast --dat
 ```
 
 Source URLs per index: [references/REFERENCE.md](references/REFERENCE.md).
+
+### Background
+- Forecast figures are the plume of 99 members (grey), ensemble mean (green), and observations (black).
+- ACCESS-S outlook issues are dated in BoM's outlooks archive: fortnightly, weekly lately. Observation PNGs and text files are overwritten in place (weekly IOD and Niño, daily SOI).
+- Neighbouring RONI values share two months, so they are strongly autocorrelated; account for that when testing a correlation's significance.

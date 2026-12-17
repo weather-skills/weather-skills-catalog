@@ -144,9 +144,42 @@ def test_missing_init_exits_1(tmp_path, fetch_mod, monkeypatch):
             return False
 
     monkeypatch.setattr(fetch_mod, "_gcs", lambda asynchronous=False: FakeFS())
-    monkeypatch.setattr(fetch_mod, "_list_inits", lambda years: {})
+    monkeypatch.setattr(fetch_mod, "_usable_inits", list)
     with pytest.raises(SystemExit) as exc:
         run_skill(fetch_mod.fetch, "--date", "2020-01-01", "-o", str(tmp_path / "x.zarr"))
+    assert exc.value.code == 1
+
+
+@pytest.fixture
+def gappy(fetch_mod, monkeypatch):
+    """Archived: 12-31, 01-01 (netCDF only), 01-05; 01-03's zarr upload never finished."""
+    zarr = [date(2026, 12, 31), date(2027, 1, 5)]
+    objects = [f"{fetch_mod._archive_path(d)}/zarr.json" for d in zarr]
+    objects.append(fetch_mod._archive_path(date(2027, 1, 1), "daily.nc"))
+    objects.append(f"{fetch_mod._archive_path(date(2027, 1, 3))}/pr/c/0/0/0/0")
+    fs = ArchiveFS(objects)
+    monkeypatch.setattr(fetch_mod, "_gcs", lambda asynchronous=False: fs)
+
+
+def test_list_inits_prints_usable_dates(fetch_mod, gappy, capsys):
+    run_skill(fetch_mod.fetch, "--list-inits")
+    assert capsys.readouterr().out.split() == ["2026-12-31", "2027-01-01", "2027-01-05"]
+
+
+@pytest.mark.parametrize("init", ["2027-01-03", "2026-09-07"])
+def test_missing_init_names_every_archived_date(tmp_path, fetch_mod, gappy, capsys, init):
+    with pytest.raises(SystemExit) as exc:
+        run_skill(fetch_mod.fetch, "--date", init, "-o", str(tmp_path / "x.zarr"))
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "2026-12-31 to 2027-01-01, 2027-01-05." in err
+    assert "--list-inits" in err
+
+
+def test_list_inits_empty_archive_exits_1(fetch_mod, monkeypatch):
+    monkeypatch.setattr(fetch_mod, "_gcs", lambda asynchronous=False: ArchiveFS([]))
+    with pytest.raises(SystemExit) as exc:
+        run_skill(fetch_mod.fetch, "--list-inits")
     assert exc.value.code == 1
 
 

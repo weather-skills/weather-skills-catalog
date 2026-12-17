@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/climatology.py *)
 metadata:
-  version: "0.0.2"
+  version: "0.0.3"
   catalog-group: transforms
 ---
 
@@ -43,7 +43,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/climatology.py -i DAILY.zarr -o CLIM.zarr --s
 - `--window` wraps across the year end, so Jan 1 also pools late-December dates from the year before.
 
 ### Example
-After `chirps-fetch --start-time 1991-01-01 --end-time 2020-12-31 --bbox -6.9/110.9/-8.8/114.6 -o chirps_east_java_1991_2020.zarr`:
+After `dynamical-fetch --dataset ucsb-chc-chirps-analysis-final --start-time 1991-01-01 --end-time 2020-12-31 --bbox -6.9/110.9/-8.8/114.6 -v precip -o chirps_east_java_1991_2020.zarr`:
 ```bash
 uv run ${CLAUDE_SKILL_DIR}/scripts/climatology.py -i chirps_east_java_1991_2020.zarr -o chirps_east_java_clim.zarr --start-time 2026-01-01 --end-time 2026-12-31 --window 5
 ```

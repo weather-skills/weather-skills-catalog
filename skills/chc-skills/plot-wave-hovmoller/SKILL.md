@@ -1,6 +1,6 @@
 ---
 name: plot-wave-hovmoller
-description: "Render a time-longitude (Hovmöller) PNG of filtered OLR from olr-wave-filter. Styles: the NCICS-monitor look (MJO, Kelvin, ER and low-frequency contours over the OLR anomaly), wave-amplitude contours, multi-wave contour panels, or ensemble agreement on wave activity. Use when a briefing needs a tropical wave Hovmöller from a fresh forecast, with a region such as Kenya boxed."
+description: "Render a time-longitude (Hovmöller) PNG of an ensemble of wave-filtered OLR anomalies (MJO, Kelvin, ER, MRG/TD, low-frequency). Styles: the NCICS-monitor look (MJO, Kelvin, ER and low-frequency contours over the OLR anomaly), wave-amplitude contours, multi-wave contour panels, or ensemble agreement on wave activity. Use when a briefing needs a tropical wave Hovmöller from a fresh forecast, with a region such as Kenya boxed."
 license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/plot_wave_hovmoller.py *)
@@ -37,6 +37,9 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/plot_wave_hovmoller.py -i WAVES.zarr [--style
 - `--highlight-label` — text over the box. Default: `Kenya`.
 - `--title` — figure title. Default: automatic.
 - `--output`, `-o` — PNG path.
+
+### Output
+A PNG (110 dpi) with `weather_skills_history` in its metadata, longitude across (0 to 360°E) and time down, the init marked. `ncics` and `amplitude` draw one panel per `--member`; `contours` one panel per wave pair and member; `probability` one panel per wave.
 
 ### Notes
 - Longitudes run 0 to 360 (Africa on the left, the date line in the middle).

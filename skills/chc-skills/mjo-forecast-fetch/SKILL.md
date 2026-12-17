@@ -6,11 +6,6 @@ compatibility: Requires Python 3.12 and uv. Fetches over HTTPS from www.cpc.ncep
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py *)
 metadata:
   catalog-group: figure
-  availability:
-    shape: latest
-    policy: none
-    lag_days: 0
-    note: CPC overwrites fixed image URLs with the latest forecast (most systems daily; ECMWF extended-range 2× weekly)
 ---
 
 # mjo-forecast-fetch
@@ -40,6 +35,7 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --model MODEL [--bias-corrected | --
 A PNG with `weather_skills_history` in its metadata. stderr names the model, the variant (`bias-corrected` or `raw`), and the URL.
 
 ### Notes
+- CPC overwrites the same image URLs with each new forecast (most systems daily, ECMWF extended-range twice a week), so only the latest figure is available.
 - Only the latest forecast is available; CPC overwrites the same files. The init date is printed on the figure.
 - The output is an image only; there are no RMM values or gridded fields.
 

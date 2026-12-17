@@ -28,6 +28,21 @@ uv run skills/convert-to-totals/scripts/convert_to_totals.py \
     -i /tmp/kenya_tp_ds.zarr -o /tmp/kenya_tp_ds_mm.zarr
 ```
 
+## Daily downscale with members (~0.05°)
+
+Daily rates on `number`, so aggregate to weeks first and reduce `number` last.
+
+```bash
+uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --dataset precip_downscaled_daily_members \
+    --date 2026-11-30 --bbox 1/36/-2/38 -o /tmp/kenya_tp_members.zarr
+
+uv run skills/aggregate-temporal/scripts/aggregate.py \
+    -i /tmp/kenya_tp_members.zarr -o /tmp/kenya_tp_members_weekly.zarr --period weekly
+
+uv run skills/convert-to-totals/scripts/convert_to_totals.py \
+    -i /tmp/kenya_tp_members_weekly.zarr -o /tmp/kenya_tp_members_weekly_mm.zarr
+```
+
 ## Daily downscale (~0.05°, ensemble mean)
 
 Daily rates, so aggregate to weeks first.

@@ -1,8 +1,10 @@
 """Correctness tests for ecmwf-fetch (no network; helpers + missing creds)."""
 
 import os
-from datetime import date
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import patch
 
 import numpy as np
@@ -10,7 +12,6 @@ import pytest
 import xarray as xr
 from conftest import load_skill, run_skill
 from weather_skills_core import UsageError
-from weather_skills_core.provenance import load_history
 
 
 @pytest.fixture(scope="module")
@@ -303,164 +304,31 @@ def test_standardize_sst_to_celsius(mod):
     )
 
 
-def _catalog_surface_ds(*, n_lead=3, with_lead0_nan=True):
-    inits = np.array([np.datetime64("2026-01-01T00:00")])
-    leads = np.arange(n_lead) * np.timedelta64(1, "D")
-    lats = [2.0, 1.0]
-    lons = [11.0, 12.0]
-    precip = np.full((1, n_lead, 2, 2, 2), 2e-6, dtype=np.float64)
-    t2m = np.full((1, n_lead, 2, 2, 2), 20.0, dtype=np.float64)
-    if with_lead0_nan:
-        precip[:, 0] = np.nan
-        t2m[:, 0] = np.nan
-    return xr.Dataset(
-        {
-            "precipitation_surface": (
-                ("init_time", "lead_time", "ensemble_member", "latitude", "longitude"),
-                precip,
-                {"units": "kg m-2 s-1", "standard_name": "precipitation_flux"},
-            ),
-            "average_temperature_2m": (
-                ("init_time", "lead_time", "ensemble_member", "latitude", "longitude"),
-                t2m,
-                {"units": "degree_Celsius"},
-            ),
-            "wind_u_10m": (
-                ("init_time", "lead_time", "ensemble_member", "latitude", "longitude"),
-                np.ones((1, n_lead, 2, 2, 2)),
-                {"units": "m s-1"},
-            ),
-        },
-        coords={
-            "init_time": inits,
-            "lead_time": leads,
-            "ensemble_member": [0, 1],
-            "latitude": lats,
-            "longitude": lons,
-        },
-    )
-
-
-def _catalog_pressure_ds(*, n_lead=3):
-    inits = np.array([np.datetime64("2026-01-01T00:00")])
-    leads = np.arange(n_lead) * np.timedelta64(1, "D")
-    return xr.Dataset(
-        {
-            "temperature": (
-                (
-                    "init_time",
-                    "lead_time",
-                    "ensemble_member",
-                    "pressure_level",
-                    "latitude",
-                    "longitude",
-                ),
-                np.full((1, n_lead, 2, 2, 2, 2), 280.0),
-                {"units": "K"},
-            )
-        },
-        coords={
-            "init_time": inits,
-            "lead_time": leads,
-            "ensemble_member": [0, 1],
-            "pressure_level": [1000.0, 850.0],
-            "latitude": [2.0, 1.0],
-            "longitude": [11.0, 12.0],
-        },
-    )
-
-
-def test_catalog_covers_mapped_fields_from_2026(mod):
-    assert mod._catalog_covers(date(2026, 1, 1), ["precip", "t2m", "t"])
-    assert mod._catalog_covers(date(2026, 1, 1), ["ssrd", "u10", "v10"])
-    assert not mod._catalog_covers(date(2025, 12, 31), ["precip"])
-    assert not mod._catalog_covers(date(2026, 1, 1), ["pv"])
-    assert not mod._catalog_covers(date(2026, 1, 1), ["precip", "mx2t6"])
-
-
-def test_drop_empty_lead0_shifts_when_all_nan(mod):
-    ds = _catalog_surface_ds()[["precipitation_surface"]]
-    out = mod._drop_empty_lead0(ds)
-    assert out.sizes["lead_time"] == 2
-    np.testing.assert_array_equal(
-        np.asarray(out["lead_time"].values).astype("timedelta64[D]"),
-        np.array([0, 1], dtype="timedelta64[D]"),
-    )
-
-
-def test_drop_empty_lead0_keeps_instant_fields(mod):
-    ds = _catalog_surface_ds()[["wind_u_10m"]]
-    out = mod._drop_empty_lead0(ds)
-    assert out.sizes["lead_time"] == 3
-
-
-def test_catalog_fetch_writes_precip_without_creds(tmp_path, mod, fetch):
-    out = tmp_path / "out.zarr"
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("ECMWF_DATASTORES_URL", "ECMWF_DATASTORES_KEY")
-    }
-
-    with patch.dict(os.environ, env, clear=True):
-        with patch.object(mod, "_open_catalog", return_value=_catalog_surface_ds()):
-            run_skill(
-                fetch,
-                "--date",
-                "2026-01-01",
-                "--bbox",
-                "3/10/0/13",
-                "-o",
-                str(out),
-            )
-
-    assert Path(out).exists()
-    written = xr.open_zarr(out, consolidated=True)
-    assert "precip" in written
-    assert "precipitation_surface" not in written
-    assert written.attrs.get("weather_skills_source") == "ecmwf-s2s"
-    assert written["precip"].attrs.get("units") == "mm day-1"
-    assert written.sizes["step"] == 2
-    assert "number" in written.dims
-    assert load_history(out)[-1]["skill"] == "ecmwf-fetch"
-
-
-def test_catalog_fetch_pressure_group(tmp_path, mod, fetch):
-    out = tmp_path / "out.zarr"
-
-    def open_catalog(group=None):
-        if group == "pressure_level":
-            return _catalog_pressure_ds()
-        return _catalog_surface_ds()
-
-    with patch.object(mod, "_open_catalog", side_effect=open_catalog):
-        run_skill(
-            fetch,
-            "--date",
-            "2026-01-01",
-            "--bbox",
-            "3/10/0/13",
-            "-v",
-            "t",
-            "-o",
-            str(out),
-        )
-
-    written = xr.open_zarr(out, consolidated=True)
-    assert "t" in written
-    assert "vertical" in written.dims
-    assert written.sizes["step"] == 3  # instant field keeps lead 0
-    assert written["t"].attrs.get("units") == "degree_Celsius"
-
-
-def test_probe_latest_uses_catalog_init(capsys, fetch, mod):
-    with patch.object(mod, "_open_catalog", return_value=_catalog_surface_ds()):
+@pytest.mark.parametrize(
+    ("today", "expected_init"),
+    [
+        pytest.param("2023-06-29", "2023-06-26", id="skip-june-27"),
+        pytest.param("2023-06-30", "2023-06-28", id="keep-june-28"),
+        pytest.param("2026-12-10", "2026-12-08", id="keep-recent-tuesday"),
+    ],
+)
+def test_probe_latest_respects_first_daily_init(
+    capsys: pytest.CaptureFixture[str],
+    fetch: Callable[[list[str]], object],
+    mod: ModuleType,
+    today: str,
+    expected_init: str,
+) -> None:
+    with patch.object(mod.dt, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime.fromisoformat(today).replace(tzinfo=UTC)
         run_skill(fetch, "--probe-latest")
-    assert capsys.readouterr().out.strip() == "2026-01-01"
+
+    assert capsys.readouterr().out.strip() == expected_init
 
 
 # --- ECDS path with a fake client and synthetic cfgrib datasets -------------
 
+_ECDS_INIT = "2023-06-26"  # A Monday init.
 _H = np.timedelta64(1, "h")
 
 
@@ -478,7 +346,7 @@ def _fake_grib(path):
         steps = np.arange(0, 24 * 4 + 1, 24) * _H
         var, vals, units = "tp", np.array([0.0, 2.0, 5.0, 9.0, 14.0]), "kg m-2"
     steps = steps.astype("timedelta64[ns]")
-    init = np.datetime64("2025-06-02", "ns")
+    init = np.datetime64(_ECDS_INIT, "ns")
     dims = ["step", "latitude", "longitude"]
     data = np.broadcast_to(vals[:, None, None], (len(steps), 2, 2)).copy()
     coords = {
@@ -506,10 +374,14 @@ def fake_ecds(monkeypatch, mod):
     import sys
     import types
 
-    downloads = {"error": None}
+    downloads = {"error": None, "poll_error": None}
 
     class Remote:
-        results_ready = True
+        @property
+        def results_ready(self):
+            if downloads["poll_error"] is not None:
+                raise downloads["poll_error"]
+            return True
 
         def download(self, path):
             if downloads["error"] is not None:
@@ -532,7 +404,9 @@ def fake_ecds(monkeypatch, mod):
     return downloads
 
 
-def _run_ecds(fetch, out, *variables, date_iso="2025-06-02"):
+def _run_ecds(
+    fetch: Callable[[list[str]], object], out: Path, *variables: str, date_iso: str = _ECDS_INIT
+) -> xr.Dataset:
     run_skill(fetch, "--date", date_iso, "--bbox", "1/34/0/35", "-v", *variables, "-o", str(out))
     return xr.open_zarr(out, consolidated=True)
 
@@ -578,6 +452,24 @@ def test_ecds_download_failure_is_clean_error(tmp_path, fetch, fake_ecds, capsys
     assert "ECDS download failed" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            RuntimeError("400 Client Error\nThe job failed with: MarsNoDataError"),
+            "ECDS reported no data for init",
+        ),
+        (ConnectionError("connection reset"), "transport/auth problem"),
+    ],
+)
+def test_ecds_poll_failure_names_the_cause(tmp_path, fetch, fake_ecds, capsys, error, message):
+    fake_ecds["poll_error"] = error
+    with pytest.raises(SystemExit) as exc:
+        _run_ecds(fetch, tmp_path / "o.zarr", "precip")
+    assert exc.value.code == 1
+    assert message in capsys.readouterr().err
+
+
 def test_ecds_refuses_precip_with_other_accumulated_fields(tmp_path, fetch, fake_ecds):
     with pytest.raises(SystemExit) as exc:
         _run_ecds(fetch, tmp_path / "o.zarr", "precip", "cp")
@@ -603,15 +495,3 @@ def test_ecds_embargo_date_fails_before_needing_credentials(tmp_path, fetch, cap
             )
     assert exc.value.code == 1
     assert "embargo" in capsys.readouterr().err
-
-
-def test_catalog_open_failure_is_clean_error(tmp_path, mod, fetch, capsys):
-    import dynamical_catalog
-
-    with patch.object(dynamical_catalog, "list", side_effect=ConnectionError("offline")):
-        with pytest.raises(SystemExit) as exc:
-            run_skill(
-                fetch, "--date", "2026-01-01", "--bbox", "1/34/0/35", "-o", str(tmp_path / "o.zarr")
-            )
-    assert exc.value.code == 1
-    assert "dynamical.org catalog" in capsys.readouterr().err

@@ -1,13 +1,13 @@
 ---
 name: dynamical-fetch
-description: "Fetch a forecast or analysis from the dynamical.org catalog (GFS, GEFS, ECMWF IFS-ENS and AIFS, Google WeatherNext 2 and 3, ICON-EU, MRMS, IMERG, CHIRPS) for an init date or date range over a region, as a weather-skills Zarr. No credentials needed. Use it first for any of these products."
+description: "Fetch a forecast or analysis from the dynamical.org catalog (GFS, GEFS, ECMWF IFS-ENS, IFS SUBS, AIFS, Google WeatherNext 2 and 3, ICON-EU, MRMS, IMERG, CHIRPS) for an init date or date range over a region, as a weather-skills Zarr. No credentials needed. Use it first for any of these products."
 license: MIT
 compatibility: Requires Python 3.12 and uv. Reads public Zarr from the dynamical.org open catalog (AWS Open Data) over HTTPS via the dynamical-catalog library; no credentials required.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py *)
 metadata:
-  version: "0.0.20"
+  version: "0.0.25"
   catalog-group: fetchers
-  variables: "precipitation_surface temperature_2m temperature_850hpa geopotential_height_500hpa"
+  variables: "precip temperature_2m temperature_850hpa geopotential_height_500hpa"
 ---
 
 # dynamical-fetch
@@ -31,23 +31,25 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --probe-latest ID
 uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --dataset ID --list-variables
 ```
 
+**Prefer plain ids.** Ids ending in `-virtual` read the provider's original files in place, often one whole-globe chunk per member, lead and field, so a `--bbox` does not shrink the read: fetches are several times slower and use more memory. Pick a plain id whenever one has the init date, grid, leads and fields you need; use a virtual id only for what no plain id has.
+
 **Forecast ids** (use `--date`, or `--start-time`/`--end-time` for many inits). Every one has a 00 UTC init each day from its first init to today, unless noted.
 
 | Id | Grid | Members | Leads | First init |
 |---|---|---|---|---|
 | `ecmwf-ifs-ens-forecast-15-day-0-25-degree` | 0.25° | 51 | 15 days | 2020-10-15 |
-| `ecmwf-ifs-ens-forecast-15-day-0-25-degree-virtual` ★ | 0.25° | 51 | 15 days | 2024-04-01 |
-| `ecmwf-ifs-ens-forecast-6-day-0-25-degree-virtual` ★ | 0.25° | 51 | 6 days | 2024-04-01 |
-| `ecmwf-ifs-ens-forecast-15-day-0-1-degree-virtual` ★ | 0.1° | 51 | 15 days | 2026-10-21 |
-| `ecmwf-ifs-ens-forecast-6-day-0-1-degree-virtual` ★ | 0.1° | 51 | 6 days | 2026-10-21 |
-| `ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree`, `ecmwf-ifs-ens-forecast-46-day-6-hourly-1-5-degree` | 1.5° | 101 | 46 days | 2026-01-01 (earlier inits: ecmwf-fetch) |
-| `ecmwf-aifs-ens-forecast`, `ecmwf-aifs-ens-forecast-virtual` ★ | 0.25° | 51 | 15 days | 2025-07-02 |
-| `ecmwf-aifs-single-forecast`, `ecmwf-aifs-single-forecast-virtual` ★ | 0.25° | 1 | 15 days | 2024-04-01 |
+| `ecmwf-ifs-ens-forecast-15-day-0-25-degree-virtual` (slow) | 0.25° | 51 | 15 days | 2024-04-01 |
+| `ecmwf-ifs-ens-forecast-6-day-0-25-degree-virtual` (slow) | 0.25° | 51 | 6 days | 2024-04-01 |
+| `ecmwf-ifs-ens-forecast-15-day-0-1-degree-virtual` (slow) | 0.1° | 51 | 15 days | 2026-10-21 |
+| `ecmwf-ifs-ens-forecast-6-day-0-1-degree-virtual` (slow) | 0.1° | 51 | 6 days | 2026-10-21 |
+| `ecmwf-ifs-subs-forecast-46-day-daily-1-5-degree`, `ecmwf-ifs-subs-forecast-46-day-6-hourly-1-5-degree` | 1.5° | 101 | 46 days | 2023-06-28 (earlier inits: ecmwf-fetch) |
+| `ecmwf-aifs-ens-forecast`, `ecmwf-aifs-ens-forecast-virtual` (slow) | 0.25° | 51 | 15 days | 2025-07-02 |
+| `ecmwf-aifs-single-forecast`, `ecmwf-aifs-single-forecast-virtual` (slow) | 0.25° | 1 | 15 days | 2024-04-01 |
 | `noaa-gefs-forecast-35-day` | 0.25° to 10 days, then 0.5° | 31 | 35 days | 2020-10-01 |
-| `noaa-gefs-forecast-35-day-0-5-degree-virtual` ★ | 0.5° | 31 | 35 days | 2020-10-01 |
-| `noaa-gefs-forecast-16-day-0-5-degree-virtual` ★ | 0.5° | 31 | 16 days | 2020-10-01 |
-| `noaa-gefs-forecast-10-day-0-25-degree-virtual` ★ | 0.25° | 31 | 10 days | 2020-10-01 |
-| `noaa-gfs-forecast`, `noaa-gfs-forecast-virtual` ★ | 0.25° | 1 | 16 days | 2021-05-01 |
+| `noaa-gefs-forecast-35-day-0-5-degree-virtual` (slow) | 0.5° | 31 | 35 days | 2020-10-01 |
+| `noaa-gefs-forecast-16-day-0-5-degree-virtual` (slow) | 0.5° | 31 | 16 days | 2020-10-01 |
+| `noaa-gefs-forecast-10-day-0-25-degree-virtual` (slow) | 0.25° | 31 | 10 days | 2020-10-01 |
+| `noaa-gfs-forecast`, `noaa-gfs-forecast-virtual` (slow) | 0.25° | 1 | 16 days | 2021-05-01 |
 | `google-weathernext2-forecast-historical-virtual` | 0.25° | 64 | 15 days | 2022-01-01, last 2024-12-31 |
 | `google-weathernext2-forecast-operational-virtual` | 0.25° | 64 | 15 days | 2025-01-01 |
 | `google-weathernext3-forecast-15-day-0-1-degree-virtual`, `google-weathernext3-forecast-48-hour-0-1-degree-virtual` | 0.1° | mean and percentiles | 15 days / 48 h | 2026-01-01 |
@@ -62,11 +64,13 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --dataset ID --list-variables
 | `ucsb-chc-chirps-analysis-preliminary` (land, 60°S–60°N) | 0.05° | 2025-01-01 |
 | `nasa-imerg-analysis-early`, `nasa-imerg-analysis-late` | 0.1° | 1998-01-01 |
 | `noaa-gefs-analysis` | 0.25° | 2000-01-01 |
-| `noaa-gefs-analysis-0-25-degree-virtual` ★ | 0.25° | 2020-10-01 |
-| `noaa-gfs-analysis`, `noaa-gfs-analysis-virtual` ★ | 0.25° | 2021-05-01 |
+| `noaa-gefs-analysis-0-25-degree-virtual` (slow) | 0.25° | 2020-10-01 |
+| `noaa-gfs-analysis`, `noaa-gfs-analysis-virtual` (slow) | 0.25° | 2021-05-01 |
 | `noaa-mrms-conus-analysis-hourly` (CONUS) | 0.01° | 2014-11-01 |
 
-★ **Virtual ids** read the provider's original files in place and carry many more fields (`--list-variables`). Their precipitation totals are written as `mm day-1` rates, matching the plain id on the same row; `-v precip` picks it. Virtual analysis ids store precipitation as totals over 1-6 h buckets and refuse it (exit 2): use `noaa-gfs-analysis` or `noaa-gefs-analysis`.
+**CHIRPS:** the final id is the validated record; the preliminary id holds the later days. For a window that runs past the last final day (a final fetch past it warns which days it covers), fetch the final id up to that day and the preliminary id for the days after, then join them along `time` with `concat`.
+
+**Virtual ids** read the provider's original files in place and carry many more fields (`--list-variables`). Their precipitation totals are written as `mm day-1` rates, matching the plain id on the same row; `-v precip` picks it. Virtual analysis ids store precipitation as totals over 1-6 h buckets and refuse it (exit 2): use `noaa-gfs-analysis` or `noaa-gefs-analysis`.
 
 **Rejected ids** (projected grids, exit 2): HRRR, `eccc-hrdps-forecast`, `noaa-rrfs-*`, `noaa-refs-*`, `noaa-rtma-*`, `noaa-urma-*`.
 
@@ -78,19 +82,19 @@ An init or day before a dataset's first one exits 1.
 - `--start-time`, `--end-time` — a window; `--end-time` includes the whole end day (half-hourly IMERG for one day is 48 steps). Repeat the pair for several windows, one window per pair; not with `--date`. Analyses keep the times in the windows. Forecasts take every 00 UTC init in them with all their leads: like `--date`, the windows select init times, not valid times. Use this instead of one `--date` call per init. A range of inits ending today warns when the newest init is still publishing; its missing leads stay NaN.
 - `--max-lead` — forecasts only: keep leads up to this one (`240h`, `10D`). Fields relabelled to interval start (precip and other averages fetched alone) keep only intervals that end by it, so `28D` on 6-hourly precip ends with the 27d18h step; instant fields keep steps up to it. Default: every step.
 - `--bbox` — `N/W/S/E`, longitudes −180..180; W > E crosses the antimeridian. Omit for the full grid.
-- `--variable`, `-v` — catalog variable name; repeat for several. Aliases: `precip`/`tp`/`pr` → `precipitation_surface`; `sst` → `sea_surface_temperature`; `t2m` → `temperature_2m` (or 46-day `average_temperature_2m`); `msl` → `pressure_reduced_to_mean_sea_level`; `sp` → `pressure_surface`; `u10`/`v10`/`u100`/`v100` → `wind_u_10m`/`wind_v_10m`/`wind_u_100m`/`wind_v_100m`; `t`/`gh`/`u`/`v`/`w`/`q` → every pressure level of that field. An unknown name exits and lists `Available:`. Omitting `-v` fetches every field.
+- `--variable`, `-v` — catalog variable name; repeat for several. For rainfall use `-v precip` on any dataset: it picks the dataset's own precip field, whose catalog name differs between datasets. Aliases: `precip`/`tp`/`pr` → `precipitation_surface`; `sst` → `sea_surface_temperature`; `t2m` → `temperature_2m` (or 46-day `average_temperature_2m`); `msl` → `pressure_reduced_to_mean_sea_level`; `sp` → `pressure_surface`; `u10`/`v10`/`u100`/`v100` → `wind_u_10m`/`wind_v_10m`/`wind_u_100m`/`wind_v_100m`; `t`/`gh`/`u`/`v`/`w`/`q` → every pressure level of that field. An unknown name exits and lists `Available:`. Omitting `-v` fetches every field.
 - `--probe-latest [ID]` — print the latest init or analysis date and exit. stderr notes a forecast init whose last lead is not published yet; a sub-daily analysis's latest day is partial (stderr says so).
 - `--list-variables` — with `--dataset`, print each variable (name, units, long name) and, where the store has one, the `pressure_level` group's fields and levels, then exit. Use it to find a field's name before fetching, and before telling anyone a product lacks a field; does not download fields.
 - `--output`, `-o` — output Zarr, overwritten.
 
 ### Output
 - Forecasts: `(step, [number,] latitude, longitude)` with scalar `time` = init; with windows, `(time, step, [number,] latitude, longitude)`, one `time` per init. Analyses: `(time, latitude, longitude)`. Pressure fields add `vertical` (hPa).
-- Precip in `mm day-1`, air temperature in `degree_Celsius`, other units as published. Longitude is `[-180, 180)`.
+- Precipitation is written as `precip` in `mm day-1`, whichever catalog field it came from; other fields keep their catalog names. Air temperature in `degree_Celsius`, other units as published. Longitude is `[-180, 180)`.
 - Requested windows or leads past what is published are written as available, with a `WARNING` on stderr; nothing is padded. No data at all exits 1.
 
 ### Example
 ```bash
-uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --dataset ecmwf-ifs-ens-forecast-46-day-daily-1-5-degree \
+uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py --dataset ecmwf-ifs-subs-forecast-46-day-daily-1-5-degree \
   --date 2026-10-12 --bbox 5.5/33.5/-5/42.5 -v precip -o ecmwf_s2s_kenya.zarr
 ```
 Writes 101-member daily precip rates for 46 days over Kenya.

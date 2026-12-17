@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "fsspec",
 #   "aiohttp",
 #   "cftime>=1.6",
@@ -34,7 +34,7 @@ from weather_skills_core.units import (
 )
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.6"
+_SKILL_VERSION = "0.0.8"
 
 _BUCKET = "kenya-forecasting-data"
 _GCS_API = f"https://storage.googleapis.com/storage/v1/b/{_BUCKET}/o"
@@ -47,26 +47,30 @@ _DEFAULT_DATASET = "precip"
 # stores carry non-precip kg m-2 fields (daily_vars ``tcw``, total column water)
 # that must keep their values and step axis.
 _PRECIP_DATASETS = frozenset(
-    {"precip", "gefs", "medium_range_precip", "precip_downscaled", "precip_downscaled_daily"}
+    {
+        "precip",
+        "gefs",
+        "medium_range_precip",
+        "precip_downscaled",
+        "precip_downscaled_daily",
+        "precip_downscaled_daily_members",
+    }
 )
 # Per-step amounts already (not cumulative-since-init). Convert by dividing
 # by the step interval; do not deaccumulate.
-_ALREADY_PERIOD_PRECIP = frozenset(
-    {"gefs", "medium_range_precip", "precip_downscaled", "precip_downscaled_daily"}
-)
+_ALREADY_PERIOD_PRECIP = _PRECIP_DATASETS - {"precip"}
 # Archive is already a multi-day window — stamp aggregation_period so
 # convert-to-totals can run without aggregate-temporal re-binning weeks.
 _ALREADY_WEEKLY = frozenset({"medium_range_precip", "precip_downscaled"})
 # Interval fields whose archive ticks start at +1 native period (or +1 week).
-_SHIFT_STEP_TO_ZERO = frozenset(
-    {"gefs", "daily_vars", "medium_range_precip", "precip_downscaled", "precip_downscaled_daily"}
-)
+_SHIFT_STEP_TO_ZERO = _ALREADY_PERIOD_PRECIP | {"daily_vars"}
 
 # Short ids → object key under <date>/data/ (may include date in the basename).
 _DATASETS: dict[str, str] = {
     "precip": "ECMWF_s2s_precip_{date}.zarr",
     "precip_downscaled": "data_weekly_Kenya_downscaled.nc",
     "precip_downscaled_daily": "daily_downscaled_kenya.tif",
+    "precip_downscaled_daily_members": "daily_downscaled_kenya_members.zarr",
     "daily_vars": "ECMWF_s2s_daily_vars_{date}.zarr",
     "Tminmax": "ECMWF_s2s_Tminmax_{date}.zarr",
     "10wind": "ECMWF_s2s_10wind_{date}.zarr",
@@ -212,8 +216,8 @@ def _open_remote_geotiff(url: str):
 
 
 def _prepare_downscaled(ds):
-    """CHIRPS-grid weekly downscale: lon-first NetCDF → (step, lat, lon) cube."""
-    # ``init`` in newer files is the hindcast init (a year earlier), not the
+    """CHIRPS-grid downscale with members: → (step, [number,] lat, lon) cube."""
+    # ``init`` in newer stores is the hindcast init (a year earlier), not the
     # forecast init — keep only ``time``.
     drop = [name for name in ("rank", "year", "surface", "init") if name in ds.variables]
     if drop:
@@ -329,7 +333,8 @@ def _shift_step_origin_to_zero(ds):
     help=(
         f"Archive product under <date>/data/ (default {_DEFAULT_DATASET}; "
         "precip_downscaled is weekly CHIRPS-resolution precip; "
-        "precip_downscaled_daily is the same grid as a daily GeoTIFF)."
+        "precip_downscaled_daily is a daily ensemble-mean GeoTIFF; "
+        "precip_downscaled_daily_members is daily with ensemble members)."
     ),
 )
 @weather_skill.argument("--date")
@@ -351,7 +356,8 @@ def fetch(dataset, date, bbox, variable, probe_latest, **kwargs):
     """Fetch a forecast grid from the public Kenya forecasts archive as a weather-skills Zarr."""
     # Opens a store under ``gs://kenya-forecasting-data/<date>/data/`` over HTTPS
     # (credential-free): native S2S Zarr grids, the CHIRPS-resolution weekly
-    # downscaled precip NetCDF, or the daily downscaled GeoTIFF. Optionally
+    # downscaled precip NetCDF, the daily downscaled GeoTIFF (ensemble mean), or
+    # the daily downscaled member Zarr. Optionally
     # subsets by ``--bbox`` and ``--variable``, normalizes units/CF attrs, and
     # returns a Dataset for the decorator to write.
     if probe_latest is not None:
@@ -369,7 +375,7 @@ def fetch(dataset, date, bbox, variable, probe_latest, **kwargs):
     print(f"Opening gs://{_BUCKET}/{key}", file=sys.stderr)
 
     ds = _open_remote(key)
-    if dataset == "precip_downscaled":
+    if dataset in ("precip_downscaled", "precip_downscaled_daily_members"):
         ds = _prepare_downscaled(ds)
     elif dataset == "precip_downscaled_daily":
         ds = _prepare_daily_downscaled(ds, iso)

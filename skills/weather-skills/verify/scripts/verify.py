@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "pandas",
 # ]
 # ///
@@ -33,7 +33,7 @@ from weather_skills_core.units import (
 )
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.12"
+_SKILL_VERSION = "0.0.13"
 
 
 # Statistic functions: each takes the paired data (p) and returns one value per sample.
@@ -589,7 +589,8 @@ def verify(
     for name, data, role in ((fc_name, forecast, "forecast"), (obs_name, obs, "obs")):
         if not name or name not in data:
             raise UsageError(
-                f"variable {name!r} missing from --{role}. Available: {list(data.data_vars)}"
+                f"variable {name!r} missing from --{role}. Available: {list(data.data_vars)}; "
+                "name one with -v NAME"
             )
     fc, truth = forecast[fc_name], obs[obs_name]
     members = "number" in fc.dims

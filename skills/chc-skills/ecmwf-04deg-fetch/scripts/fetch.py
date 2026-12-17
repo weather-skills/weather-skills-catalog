@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "cftime>=1.6",
 #   "gcsfs",
 #   "google-auth",
@@ -13,7 +13,7 @@
 #   "zarr>=3",
 # ]
 # ///
-"""Fetch a CHC 0.4 degree ECMWF daily precipitation ensemble from the Sheerwater datalake."""
+"""Fetch one CHC 0.4 degree ECMWF daily precipitation ensemble from the private Sheerwater archive as a weather-skills Zarr."""
 
 # Source-to-output transform declaration (everything else passes through):
 # - Dims: CHC's `M`, `L`, `Y`, `X` -> `number`, `step`, `latitude`, `longitude`.
@@ -33,7 +33,8 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from datetime import date as _date
 
 from weather_skills_core import DataError, UsageError, weather_skill
@@ -42,7 +43,7 @@ from weather_skills_core.standard_utils import bbox_subset
 from weather_skills_core.units import stamp_data_interval, to_standard_units
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.6"
+_SKILL_VERSION = "0.0.9"
 
 _BUCKET = "sheerwater-datalake"
 _PREFIX = "ecmwf-0_4/forecast"
@@ -187,6 +188,42 @@ def _list_inits(years) -> dict:
     return found
 
 
+def _archive_years() -> list:
+    """Years the archive has a folder for."""
+    prefix = f"{_BUCKET}/{_PREFIX}"
+    try:
+        entries = _gcs().ls(prefix, detail=False)
+    except FileNotFoundError:
+        return []
+    except DataError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _gcs_error(f"listing gs://{prefix}", exc) from None
+    names = [str(p).rstrip("/").rsplit("/", 1)[-1] for p in entries]
+    return [int(n) for n in names if re.fullmatch(r"\d{4}", n)]
+
+
+def _usable_inits() -> list:
+    """Every init date that can be fetched, oldest first (incomplete zarr stores left out)."""
+    inits = _list_inits(_archive_years())
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        usable = list(pool.map(_usable, inits.values()))
+    return sorted(init for init, path in zip(inits, usable, strict=True) if path is not None)
+
+
+def _date_runs(inits) -> str:
+    """Sorted dates as runs of consecutive days: `2026-09-05, 2026-09-28 to 2026-11-30`."""
+    runs = []
+    for init in inits:
+        if runs and init - runs[-1][1] == timedelta(days=1):
+            runs[-1][1] = init
+        else:
+            runs.append([init, init])
+    return ", ".join(
+        a.isoformat() if a == b else f"{a.isoformat()} to {b.isoformat()}" for a, b in runs
+    )
+
+
 def _latest_init():
     """Newest usable archived init: this year's, else last year's."""
     year = datetime.now(UTC).year
@@ -212,12 +249,11 @@ def _resolve_init(init):
     path = _usable(kinds)
     if path is not None:
         return init, path
-    inits = sorted(_list_inits([init.year - 1, init.year, init.year + 1]))
-    span = f"{inits[0]} to {inits[-1]}" if inits else "none near that date"
+    inits = _usable_inits()
     raise DataError(
-        f"no 0.4 degree forecast for init {init.isoformat()} in gs://{_BUCKET}/{_PREFIX}/ "
-        f"(archived inits: {span}; the archive starts when archiving began and has one "
-        "init per day CHC published). Omit --date or use --probe-latest."
+        f"no 0.4 degree forecast for init {init.isoformat()} in gs://{_BUCKET}/{_PREFIX}/. "
+        f"Archived inits (every date, no others exist): {_date_runs(inits) or 'none'}. Pick "
+        "dates from these (--list-inits prints them one per line), or omit --date for the newest."
     )
 
 
@@ -338,13 +374,30 @@ def _to_forecast(raw, init, n_leads):
         "exit. IDENT is ignored. Does not download fields."
     ),
 )
-def fetch(date, bbox, variable, max_lead, probe_latest, **kwargs):
-    """Fetch one CHC 0.4 degree ECMWF daily precipitation ensemble (101 members, 46 lead
-    days, 60S-60N) from the private archive gs://sheerwater-datalake/ecmwf-0_4/forecast/
-    as a weather-skills forecast Zarr. Reads only the chunks inside --bbox."""
+@weather_skill.argument(
+    "--list-inits",
+    action="store_true",
+    probe=True,
+    help=(
+        "Print every archived init date (YYYY-MM-DD, one per line, oldest first) on stdout "
+        "and exit. The archive has gaps. Does not download fields."
+    ),
+)
+def fetch(date, bbox, variable, max_lead, probe_latest, list_inits, **kwargs):
+    """Fetch one CHC 0.4 degree ECMWF daily precipitation ensemble from the private Sheerwater archive as a weather-skills Zarr."""
+    # 101 members, 46 lead days, 60S-60N, from gs://sheerwater-datalake/ecmwf-0_4/forecast/.
+    # Reads only the chunks inside --bbox.
     if probe_latest is not None:
         init, _ = _latest_init()
         print(init.isoformat())
+        return
+
+    if list_inits:
+        inits = _usable_inits()
+        if not inits:
+            raise DataError(f"no 0.4 degree forecasts in gs://{_BUCKET}/{_PREFIX}/.")
+        for i in inits:
+            print(i.isoformat())
         return
 
     unknown = [v for v in (variable or []) if v not in _VARIABLES]

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/concat.py *)
 metadata:
-  version: "0.0.13"
+  version: "0.0.14"
   catalog-group: transforms
 ---
 
@@ -32,11 +32,14 @@ One dataset with `--dim` extended. Along time, init time, lead time or day of ye
 - Every other coordinate must match exactly: same grid, same times, same stations. Put inputs on one grid and window first.
 - These exit 2 with no output:
   - a label repeated along an existing dim (overlapping windows such as Oct 1–7 and Oct 5–10);
-  - `--dim` on some inputs but not others, or `--coords` with a dim that already exists;
-  - inputs with different variables, or a variable whose `data_interval` or `aggregation_period` differs between inputs;
-  - incompatible units (`K` against `mm day-1`);
+  - `--dim` on some inputs but not others (after the label restore below), or `--coords` with a dim that already exists;
+  - inputs with different variables, or a variable whose `data_interval` or `aggregation_period` differs between inputs (an input without `aggregation_period` counts as its `data_interval`, so daily values aggregated to `1 day` join a native daily forecast);
+  - incompatible units (`K` against `mm day-1`, or a dimensionless probability or weight against `mm`);
   - dates on different calendars (standard against `noleap`; use convert-calendar);
   - a stitched `latitude` / `longitude` that is not evenly spaced (a gap between boxes, or different grids).
+- Those errors name the input to fix by position and path (`input 3 (blend/gefs.zarr)`); a mismatch on another dim lists each input's labels on it.
+- An input without `--dim` that keeps it as a single-value label (the `time` select keeps) gets it back as a length-1 dim, so a selected day joins a series. An input with a dim the others lack is not restored: a forecast's scalar `time` next to its `step` is its init, not a valid date (relabel it with step-to-time).
+- A dim other than `--dim` that only some inputs have (an ensemble's `number`) is broadcast: inputs without it are copied to every entry. This joins observations to each member of a forecast ensemble (recipe below).
 - Scalar coordinates (the `time` or `step` that select keeps) that differ between inputs become a coordinate along `--dim`; one only some inputs carry is dropped. So single-time inputs stacked along `--dim time` keep their dates; inputs with no time label have none unless you pass them with `--coords`.
 
 ### Example
@@ -44,3 +47,8 @@ One dataset with `--dim` extended. Along time, init time, lead time or day of ye
 uv run ${CLAUDE_SKILL_DIR}/scripts/concat.py -i ecmwf_w2_kenya.zarr -i gefs_w2_kenya.zarr --dim model --coords ecmwf,gefs -o models_w2_kenya.zarr
 ```
 Writes week-2 precip from both models on one grid, stacked along a new `model` dim labelled `ecmwf`, `gefs`.
+
+```bash
+uv run ${CLAUDE_SKILL_DIR}/scripts/concat.py -i obs_daily.zarr -i fc_ens_valid.zarr --dim time -o obs_plus_fc.zarr
+```
+Joins observed days to each member of a forecast ensemble, e.g. to run an indicator from observations into the forecast. `fc_ens_valid.zarr` is the ensemble after step-to-time, so its `time` holds valid dates starting the day after the observations end; both share one grid, one variable name and daily values. The output keeps the forecast's `number` dim and every member starts with the same observed days. Join each forecast separately: ensembles with different member counts cannot share one `number` axis.

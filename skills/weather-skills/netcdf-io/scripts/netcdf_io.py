@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "cftime>=1.6",
 #   "netcdf4>=1.7",
 # ]
@@ -20,7 +20,7 @@ from weather_skills_core.standard_utils import ensure_normalized_longitude
 from weather_skills_core.units import dequantify_dataset
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.9"
+_SKILL_VERSION = "0.0.10"
 
 NETCDF_SUFFIXES = (".nc", ".nc4", ".netcdf")
 
@@ -74,10 +74,8 @@ def _read(paths, units):
             parts.append(xr.open_dataset(path, engine="netcdf4"))
         except (OSError, ValueError) as exc:
             raise UsageError(f"cannot read {path} as NetCDF: {exc}") from None
-        # A file a skill exported is not new data: reading it back would only
-        # restart its history.
-        if HISTORY_ATTR in parts[-1].attrs:
-            raise UsageError(f"{path.name} was exported by a skill; use the Zarr it came from")
+        # A skill-exported file's history is dropped; the new Zarr's history starts here.
+        parts[-1].attrs.pop(HISTORY_ATTR, None)
     if len(parts) == 1:
         ds = parts[0]
     else:

@@ -6,11 +6,6 @@ compatibility: Requires Python 3.12 and uv. Fetches over HTTPS from www.cpc.ncep
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/fetch.py *)
 metadata:
   catalog-group: figure
-  availability:
-    shape: latest
-    policy: none
-    lag_days: 0
-    note: CPC overwrites fixed image URLs with the latest dekadal ITF analysis (typically Apr–Oct, a few days after each dekad ends)
 ---
 
 # africa-itf

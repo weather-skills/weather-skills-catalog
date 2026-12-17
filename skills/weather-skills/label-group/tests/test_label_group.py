@@ -478,3 +478,52 @@ def test_time_labels_come_from_cell_starts(tmp_path, label_group):
     got = xr.open_zarr(out)
     assert list(got["year"].values) == [2020, 2020]
     assert list(got["month"].values) == [12, 12]
+
+
+def test_hour_and_hour_ranges_with_utc_offset(tmp_path, label_group):
+    ds = make_gridded(n_time=3)
+    ds = ds.assign_coords(
+        time=np.array(
+            ["2024-01-01T00:55", "2024-01-01T20:00", "2024-01-31T22:30"], dtype="datetime64[ns]"
+        )
+    )
+    src = write_zarr(ds, tmp_path / "in.zarr")
+    out = tmp_path / "out.zarr"
+    run_skill(
+        label_group, "-i", str(src), "-o", str(out),
+        "--time", "hour", "--time", "month", "--time", "00-03,21-00", "--utc-offset", "3",
+    )  # fmt: skip
+    ds = xr.open_zarr(out, consolidated=True)
+    # Local time UTC+3: 03:55, 23:00, and 01:30 on 1 February.
+    assert ds["hour"].values.tolist() == [3, 23, 1]
+    assert ds["hour_group"].values.tolist() == ["", "21-00", "00-03"]
+    assert ds["month"].values.tolist() == [1, 1, 2]
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        ("24-03", "not an hour range"),
+        ("03-03", "not an hour range"),
+        ("00-06,03-09", "share an hour"),
+    ],
+)
+def test_bad_hour_ranges(tmp_path, label_group, spec, message, capsys):
+    src = write_zarr(make_gridded(), tmp_path / "in.zarr")
+    with pytest.raises(SystemExit):
+        run_skill(label_group, "-i", str(src), "-o", str(tmp_path / "o.zarr"), "--time", spec)
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("n_time", "offset", "message"),
+    [(5, "-3", "shorter than a day"), (5, "15", "between -12 and 14")],
+)
+def test_utc_offset_refusals(tmp_path, label_group, capsys, n_time, offset, message):
+    src = write_zarr(make_gridded(n_time=n_time), tmp_path / "in.zarr")
+    with pytest.raises(SystemExit):
+        run_skill(
+            label_group, "-i", str(src), "-o", str(tmp_path / "o.zarr"),
+            "--time", "month", "--utc-offset", offset,
+        )  # fmt: skip
+    assert message in capsys.readouterr().err

@@ -82,6 +82,23 @@ def _inputs(tmp_path):
     )
     rh["latitude"].attrs.update(standard_name="latitude", units="degrees_north")
     rh["longitude"].attrs.update(standard_name="longitude", units="degrees_east")
+    sec = xr.Dataset(
+        {"specific_humidity": (("station_id", "level"), rng.uniform(1, 15, (4, 3)))},
+        coords={
+            "station_id": ["P0", "P1", "P2", "P3"],
+            "level": [100.0, 500.0, 1000.0],
+            "time": np.datetime64("2026-10-30T12:00:00", "ns"),
+            "name": ("station_id", ["A", "P1", "P2", "B"]),
+        },
+    )
+    sec["specific_humidity"].attrs["units"] = "g kg-1"
+    sw = xr.Dataset(
+        {
+            "wind_speed": (("station_id", "level"), rng.uniform(0, 20, (4, 3))),
+            "wind_from_direction": (("station_id", "level"), rng.uniform(0, 360, (4, 3))),
+        },
+        coords={k: sec[k] for k in ("station_id", "level", "time")},
+    )
     cty = xr.Dataset(
         {"precip": ("county", [12.0, 30.0, 4.0])},
         coords={"county": ["Kisumu", "Turkana", "Nairobi"]},
@@ -91,17 +108,12 @@ def _inputs(tmp_path):
     stations["precip"].values = rng.uniform(0, 40, stations["precip"].shape)
     week = make_gridded(n_time=1)
     week["precip"].values = rng.uniform(0, 120, week["precip"].shape)
-    hits = make_gridded(n_time=1, name="event_hit")
-    hits["event_hit"].values = rng.choice([-1.0, 0.0, 1.0], hits["event_hit"].shape)
-    hits["event_hit"].attrs["units"] = "1"
+    hits = make_gridded(n_time=1, name="csi")
+    hits["csi"].values = rng.choice([np.nan, 0.0, 1.0], hits["csi"].shape)
+    hits["csi"].attrs["units"] = "1"
     ef = make_forecast(n_step=3, members=5)
     ef["precip"].values = rng.uniform(0, 30, ef["precip"].shape)
     mc = ef.copy(data={"precip": rng.uniform(0, 20, ef["precip"].shape)})
-    stn_wind = make_point_obs(n_time=6, n_points=1, name="wind_speed").rename(point_id="station_id")
-    stn_wind["wind_speed"].values = rng.uniform(0, 10, stn_wind["wind_speed"].shape)
-    stn_wind["wind_from_direction"] = stn_wind["wind_speed"] * 0 + 45.0
-    stn_wind["wind_from_direction"].attrs["units"] = "degree"
-    stn_wind["wind_speed"].attrs.update(units="m s-1", standard_name="wind_speed")
     msl = make_gridded(n_time=1, lats=(0.0, 5.0, 10.0), lons=(30.0, 35.0, 40.0), name="msl")
     msl["msl"].values = np.array([[[1004.0, 1008, 1012], [1010, 1016, 1020], [1006, 1012, 1018]]])
     msl["msl"].attrs.update(units="hPa", standard_name="air_pressure_at_mean_sea_level")
@@ -139,17 +151,31 @@ def _inputs(tmp_path):
         "Y2025": _series("precip", [3, 0, 4, 6], start="2025-03-01"),
         "WD": wind,
         "RH": rh,
+        "SEC": sec,
+        "SW": sw,
         "CTY": cty,
         "IDX": idx,
         "OW": week,
         "FC1": week.copy(data={"precip": rng.uniform(0, 120, week["precip"].shape)}),
         "FC2": week.copy(data={"precip": rng.uniform(0, 120, week["precip"].shape)}),
         "V1": hits,
-        "V2": hits.copy(data={"event_hit": rng.choice([-1.0, 0.0, 1.0], hits["event_hit"].shape)}),
+        "V2": hits.copy(data={"csi": rng.choice([np.nan, 0.0, 1.0], hits["csi"].shape)}),
         "EF": ef,
         "MC": mc,
         "EFM": ef.mean("number", keep_attrs=True),
-        "WS": stn_wind,
+        "WR": xr.Dataset(
+            {
+                "frequency": (
+                    ("hour_group", "direction", "speed_bin"),
+                    rng.uniform(0, 5, (2, 16, 3)),
+                )
+            },
+            coords={
+                "hour_group": ["00-03", "03-06"],
+                "direction": np.arange(16) * 22.5,
+                "speed_bin": ("speed_bin", [0.0, 2.0, 4.0], {"units": "m s-1"}),
+            },
+        ),
         "MSL": msl,
         "HI": centre(1020.0, 5.0, 40.0),
         "LO": centre(1004.0, 0.0, 30.0),
@@ -317,6 +343,45 @@ def test_html_pdf_svg_outputs(tmp_path, plot_fn, capsys):
     assert len(hashes) == 3 and hashes[1] == hashes[2]
 
 
+def test_picture_input_is_a_logo(tmp_path, plot_fn, capsys):
+    from PIL import Image
+
+    grid = write_zarr(make_gridded(n_time=1), tmp_path / "grid.zarr")
+    Image.new("RGB", (40, 20), "red").save(tmp_path / "Logo.JPG")
+    heatmap = "{type: 'heatmap', x: '@G.lon', y: '@G.lat', z: '@G.precip.isel(time=0)'}"
+
+    def logo(sizex, sizey):
+        return f"{{source: '@LOGO', xref: 'paper', yref: 'paper', sizex: {sizex}, sizey: {sizey}}}"
+
+    out = tmp_path / "m.html"
+    argv = ["-i", f"{grid}=G", "-i", f"{tmp_path / 'Logo.JPG'}=LOGO", "--spec"]
+    size = "std.extVar('inputs').LOGO.width / 200"
+    run_skill(
+        plot_fn,
+        *argv,
+        f"{{data: [{heatmap}], layout: {{images: [{logo(size, 0.1)}]}}}}",
+        "-o",
+        str(out),
+    )
+    # Plotly writes "/" as \u002f inside the page's JSON.
+    assert "data:image\\u002fjpeg;base64," in out.read_text()
+    for bad, match in [
+        (f"{{data: [{heatmap}, {{type: 'scatter', x: '@LOGO', y: '@G.lat'}}]}}", "is a logo, only"),
+        (f"{{data: [{heatmap}, {{type: 'image', source: '@LOGO'}}]}}", "is a logo, only"),
+        ("{layout: {images: [{source: '@LOGO.width'}]}}", "used whole"),
+        (f"{{data: [{heatmap}], layout: {{images: [{logo(1, 1)}]}}}}", "a logo is at most"),
+        (
+            f"{{data: [{heatmap}], layout: {{images: [{{source: '@LOGO', xref: 'x', yref: 'y', "
+            "sizex: 0.2, sizey: 0.1}]}}",
+            "a logo is placed on the page",
+        ),
+        (f"{{layout: {{images: [{logo(0.2, 0.1)}]}}}}", "also draws data from a Zarr"),
+    ]:
+        with pytest.raises(SystemExit):
+            run_skill(plot_fn, *argv, bad, "-o", str(tmp_path / "x.png"))
+        assert match in capsys.readouterr().err
+
+
 def test_dump_spec_prints_evaluated_jsonnet(tmp_path, plot_fn, capsys):
     grid = write_zarr(make_gridded(n_time=2), tmp_path / "grid.zarr")
     spec = (
@@ -363,6 +428,7 @@ def test_gif_needs_frames(tmp_path, plot_fn, capsys):
         (["-i", "x.zarr=IMERG Final"], "-i expects PATH=NAME"),
         (["-i", "x.zarr=NE"], "is built in"),
         (["-i", "x.zarr=GB"], "is built in"),
+        (["-i", "map.svg=MAP"], "a picture input is a PNG or JPG file"),
     ],
 )
 def test_bad_input_name(plot_fn, capsys, argv, match):
@@ -387,6 +453,10 @@ def test_bad_input_name(plot_fn, capsys, argv, match):
         (
             "{data: [{type: 'scatter', x: '@G.time', y: [1, 2, 3]}]}",
             "data[0].y: data key needs an @binding",
+        ),
+        (
+            "{layout: {images: [{source: 'data:image/png;base64,AAAA'}]}}",
+            "a PNG or JPG picture is an input: -i logo.png=LOGO, then '@LOGO'",
         ),
         ("{data: [{type: 'scatter', y: std.range(0, 5)}]}", "at most 5 values per key"),
         ("{data: [{type: 'box', y: '@G.precip', x0: 'Day 1'}]}", "generates a value"),
@@ -442,6 +512,17 @@ def test_constants_bind_on_a_data_axis(tmp_path, plot_fn, capsys):
     with pytest.raises(SystemExit):
         run_skill(plot_fn, "-i", f"{grid}=G", "--spec", spec, "-o", str(tmp_path / "d.html"))
     assert "no constant 'day'; pass it with --const day=VALUE" in capsys.readouterr().err
+
+
+def test_a_constant_labels_one_bar(tmp_path, plot_fn):
+    grid = write_zarr(make_gridded(n_time=2), tmp_path / "grid.zarr")
+    spec = (
+        "{data: [{type: 'bar', orientation: 'h',"
+        " x: '@G.precip.isel(lat=0, lon=0, time=slice(0, 1))', y: '@const.model'}]}"
+    )
+    out = tmp_path / "c.html"
+    run_skill(plot_fn, "-i", f"{grid}=G", "--const", "model=AIFS", "--spec", spec, "-o", str(out))
+    assert '"y":["AIFS"]' in out.read_text().replace(" ", "")
 
 
 def test_shapes_and_annotations_take_typed_in_positions(tmp_path, plot_fn, capsys):

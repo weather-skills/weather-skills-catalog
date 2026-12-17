@@ -97,6 +97,9 @@ def _plain(value):
 
 def input_metadata(value) -> dict:
     """What std.extVar('inputs').NAME holds for one input, read without loading data chunks."""
+    if hasattr(value, "uri"):
+        # A picture input: its size in pixels, for its aspect when placed.
+        return {"kind": "image", "width": value.width, "height": value.height}
     if isinstance(value, list):
         # A GeoJSON input: its shapes.
         import shapely

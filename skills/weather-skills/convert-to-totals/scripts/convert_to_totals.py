@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "pandas",
 # ]
 # ///
@@ -21,6 +21,7 @@ from weather_skills_core.units import (
     coverage_values,
     filter_min_coverage,
     format_cell_methods,
+    looks_like_precip_total,
     looks_like_rate_display_name,
     rate_to_total,
     variable_units,
@@ -87,7 +88,8 @@ def _sum_cell_methods_dim(da, dim: str | None) -> str:
     default=1.0,
     help=(
         "Drop intervals whose aggregation_coverage is below this (0–1). Default 1.0; "
-        "lower only when a task explicitly wants estimated totals from incomplete bins."
+        "lower for samples missing inside a window that ends on complete days; "
+        "those totals are estimates."
     ),
 )
 @weather_skill.argument("--time-dim")
@@ -102,6 +104,12 @@ def convert_to_totals(ds, variable, min_coverage, time_dim, **kwargs):
     }
     if variable is None:
         names = [name for name, kind in kinds.items() if kind == "precip"]
+        totals = [name for name, kind in kinds.items() if kind == "precip_amount"]
+        if not names and totals:
+            raise UsageError(
+                f"{totals} already hold precip totals; skip convert-to-totals and pass them on "
+                "as they are"
+            )
         if not names:
             raise UsageError(f"no precipitation rate variables in dataset (have {list(kinds)})")
     else:
@@ -127,7 +135,10 @@ def convert_to_totals(ds, variable, min_coverage, time_dim, **kwargs):
         "usually end before the period does: fetch a window that ends on or "
         "before the latest available day (e.g. resolve-time <query> --as-of "
         "<the fetcher's --probe-latest day>). A forecast init may not reach "
-        "that lead yet."
+        "that lead yet. If the window already ends on complete days, the source "
+        "is missing samples inside it: rerun with --min-coverage just below the "
+        "reported coverage and tell the user the total is an estimate, with the "
+        "missing share filled at the period's mean rate."
     )
     if dim not in ds.dims:
         # One window per value: the window axis was selected down to a scalar, or is unknown.
@@ -162,6 +173,11 @@ def convert_to_totals(ds, variable, min_coverage, time_dim, **kwargs):
     out = ds.copy(deep=False)
     for name in names:
         da = ds[name]
+        if looks_like_precip_total(da):
+            raise UsageError(
+                f"variable {name!r} is already a precip total ({variable_units(da)}); "
+                "skip convert-to-totals and pass it on as it is"
+            )
         period = da.attrs.get(AGGREGATION_PERIOD_ATTR)
         if not (isinstance(period, str) and period.strip()):
             raise UsageError(
@@ -205,7 +221,8 @@ def convert_to_totals(ds, variable, min_coverage, time_dim, **kwargs):
                 f"WARNING: {partial} incomplete bin(s) converted (--min-coverage "
                 f"{min_coverage}); their missing samples are filled with the bin's mean "
                 f"rate, so those totals are estimates, not observed totals. See "
-                f"{AGGREGATION_COVERAGE_COORD!r} in the output.",
+                f"{AGGREGATION_COVERAGE_COORD!r} in the output; state the estimate and the missing "
+                "share when reporting them.",
                 file=sys.stderr,
             )
     return out

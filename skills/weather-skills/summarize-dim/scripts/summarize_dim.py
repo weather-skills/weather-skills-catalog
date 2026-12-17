@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "pandas",
 # ]
 # ///
@@ -31,7 +31,7 @@ from weather_skills_core.units import (
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
 _SKILL_VERSION = "0.0.15"
 
-_TIME_LABELS = ("month", "year", "dayofyear", "month_group")
+_TIME_LABELS = ("month", "year", "dayofyear", "hour", "month_group", "hour_group")
 _INITIALS = "JFMAMJJASOND"
 # Grid and station dims a sum must not add up (latitude, lon, station_id, ...).
 _SPATIAL_DIMS = frozenset((*names_for("lat"), *names_for("lon"), *names_for("point_id")))
@@ -137,6 +137,14 @@ def summarize_dim(ds, variable, dim, by, method, quantile, lat_weighted, min_cov
             )
     # Read before the label coords on time are dropped below.
     seasons = ds["month_group"].values if "month_group" in ds.coords and time_by else None
+    hour_ranges = ds["hour_group"].values if "hour_group" in ds.coords and time_by else None
+    offsets = {float(ds[b].attrs.get("utc_offset_hours", 0)) for b in time_by}
+    if len(offsets) > 1:
+        raise UsageError(
+            f"--by time labels were made with different label-group --utc-offset values "
+            f"({sorted(offsets)}); label them in one label-group call"
+        )
+    offset = datetime.timedelta(hours=offsets.pop() if offsets else 0.0)
     weight = ds.coords.get(AGGREGATION_COVERAGE_COORD)
     weight = None if weight is None else weight.fillna(0)
     # The dims a label spans collapse into one entry per label.
@@ -264,7 +272,7 @@ def summarize_dim(ds, variable, dim, by, method, quantile, lat_weighted, min_cov
                 for k in range(-24, n + 25)
                 if k % every == 0
             ]
-            longer_than_a_day = True
+            longer_than_a_day = longer_than_an_hour = True
         else:
             step = parse_aggregation_period(period) if period else infer_timestep(ds, "time")
             step = datetime.timedelta(seconds=float(step.to("second").magnitude))
@@ -272,6 +280,7 @@ def summarize_dim(ds, variable, dim, by, method, quantile, lat_weighted, min_cov
             n = round((times[-1] - first) / step)
             full = [first + i * step for i in range(-margin, n + margin + 1)]
             longer_than_a_day = step > datetime.timedelta(days=1)
+            longer_than_an_hour = step > datetime.timedelta(hours=1)
         full = (
             pd.DatetimeIndex(full) if isinstance(times, pd.DatetimeIndex) else xr.CFTimeIndex(full)
         )
@@ -286,8 +295,17 @@ def summarize_dim(ds, variable, dim, by, method, quantile, lat_weighted, min_cov
         # Labels at each step's start, and at its last second to catch a step (a week
         # from 27 May) that runs into the next group.
         labelled = []
-        for index in (full, full[1:] - datetime.timedelta(seconds=1)):
+        for index in (full + offset, full[1:] - datetime.timedelta(seconds=1) + offset):
             month = np.asarray(index.month)
+            hour = np.asarray(index.hour)
+            hour_label = np.full(index.size, "", dtype=object)
+            for token in (
+                np.unique(hour_ranges[hour_ranges != ""]) if hour_ranges is not None else []
+            ):
+                first_hour, end = (int(h) for h in token.split("-"))
+                hour_label[
+                    np.isin(hour, [(first_hour + i) % 24 for i in range((end - first_hour) % 24)])
+                ] = token
             season = np.full(index.size, "", dtype=object)
             begins_last_year = np.zeros(index.size, dtype=bool)
             for token in np.unique(seasons[seasons != ""]) if seasons is not None else []:
@@ -308,6 +326,8 @@ def summarize_dim(ds, variable, dim, by, method, quantile, lat_weighted, min_cov
                     # As label-group: a group crossing December takes the year it begins.
                     "year": np.asarray(index.year) - begins_last_year,
                     "month_group": season.astype(str),
+                    "hour": hour,
+                    "hour_group": hour_label.astype(str),
                 }
             )
         t = list(dict.fromkeys(ds[b].dims for b in by)).index(("time",))
@@ -340,17 +360,19 @@ def summarize_dim(ds, variable, dim, by, method, quantile, lat_weighted, min_cov
                         f"--by {b!r} does not hold the calendar {b} of each time step, as "
                         "label-group writes it, so its full calendar period is unknown"
                     )
-                # A step of a day or less belongs to the day it is stamped on.
+                # A step of a day or less belongs to the day it is stamped on, and one of an
+                # hour or less to the hour it starts in.
                 crossing = rebuilt[b][at] != rebuilt_end[b][at]
-                if longer_than_a_day and crossing.any():
+                too_long = longer_than_an_hour if b in ("hour", "hour_group") else longer_than_a_day
+                if too_long and crossing.any():
                     raise UsageError(
                         f"the {period or 'time'} step starting {times[np.argmax(crossing)]} runs "
                         f"into the next --by {b} group, so the group would take in time outside "
-                        "it; aggregate to steps that fit inside the groups (daily, or monthly for "
-                        "months and month groups)"
+                        "it; aggregate to steps that fit inside the groups (daily, monthly for "
+                        "months and month groups, hourly or finer for hours and hour ranges)"
                     )
                 change[1:] |= rebuilt[b][1:] != rebuilt[b][:-1]
-                if b == "month_group":
+                if b in ("month_group", "hour_group"):
                     grouped &= rebuilt[b] != ""
             run = np.cumsum(change)
             touched = np.isin(run, run[at]) & grouped

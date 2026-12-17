@@ -77,13 +77,11 @@ def test_step_to_time_accepts_precip_totals(tmp_path, step_to_time):
 
 
 def test_step_to_time_rewrites_cf_bounds(tmp_path, step_to_time):
-    from weather_skills_core.units import stamp_data_interval
-
     ds = _forecast_without_precip_totals(n_step=4, init="2026-01-01")
-    ds = ds.assign_coords(
-        step=np.array([7, 10, 14, 21], dtype="timedelta64[D]").astype("timedelta64[ns]")
-    )
-    ds = stamp_data_interval(ds, dim="step")
+    days = np.array([7, 10, 14, 21, 28], dtype="timedelta64[D]").astype("timedelta64[ns]")
+    ds = ds.assign_coords(step=days[:-1])
+    ds["step"].attrs["bounds"] = "step_bounds"
+    ds["step_bounds"] = (("step", "nv"), np.stack([days[:-1], days[1:]], axis=1))
     src = write_zarr(ds, tmp_path / "in.zarr")
     out = tmp_path / "out.zarr"
     run_skill(step_to_time, "-i", str(src), "-o", str(out))
@@ -92,8 +90,8 @@ def test_step_to_time_rewrites_cf_bounds(tmp_path, step_to_time):
     assert "step_bounds" not in result.variables
     bounds = np.asarray(result["time_bounds"].values)
     assert bounds.shape == (4, 2)
-    assert str(bounds[0, 0])[:10] == "2026-01-01"
-    assert str(bounds[0, 1])[:10] == "2026-01-08"
+    assert str(bounds[0, 0])[:10] == "2026-01-08"
+    assert str(bounds[0, 1])[:10] == "2026-01-11"
 
 
 @pytest.mark.parametrize(

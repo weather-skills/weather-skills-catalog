@@ -363,6 +363,133 @@ def test_excel_round_trip(tmp_path, csv_io):
     np.testing.assert_allclose(res["precip"].values, ds["precip"].values, equal_nan=True)
 
 
+def test_export_rounds_data_variables_only(tmp_path, csv_io):
+    ds = make_point_obs(n_time=2, n_points=2)
+    ds["precip"].values[:] = [[1.23456, np.nan], [2.0004999, 3.0]]
+    ds["precip"] = ds["precip"].astype(np.float32)
+    ds["latitude"].values[:] = [1.23456, 2.0]
+    src = write_zarr(ds, tmp_path / "in.zarr")
+    out = tmp_path / "out.csv"
+
+    run_skill(csv_io, "-i", str(src), "-o", str(out), "--decimals", "3")
+
+    text = out.read_text()
+    assert "1.235" in text and "1.23456" in text  # precip rounded, latitude kept
+    df = pd.read_csv(out)
+    np.testing.assert_array_equal(df["precip [mm d-1]"], [1.235, np.nan, 2.0, 3.0])
+
+
+def test_export_rounds_named_variables_and_coords(tmp_path, csv_io):
+    ds = make_gridded(n_time=1, lats=(1.04, 1.26), lons=(10.0, 10.333333))
+    ds["precip"].values[:] = 1.23456
+    ds["tmax"] = ds["precip"] + 20
+    src = write_zarr(ds, tmp_path / "in.zarr")
+    out = tmp_path / "out.csv"
+
+    run_skill(
+        csv_io,
+        "-i",
+        str(src),
+        "-o",
+        str(out),
+        "--decimals",
+        "2",
+        "--decimals",
+        "precip=1",
+        "--decimals",
+        "longitude=2",
+        "--decimals",
+        "latitude=1",
+    )
+
+    df = pd.read_csv(out)
+    assert sorted(set(df["latitude"])) == [1.0, 1.3]
+    assert sorted(set(df["longitude"])) == [10.0, 10.33]
+    assert set(df["precip [mm d-1]"]) == {1.2}
+    assert set(df["tmax [mm d-1]"]) == {21.23}
+
+
+def test_export_refuses_rounding_that_merges_labels(tmp_path, csv_io):
+    grid = write_zarr(
+        make_gridded(n_time=1, lats=(1.0, 1.05), lons=(10.0,)), tmp_path / "grid.zarr"
+    )
+    obs = make_point_obs(n_time=1, n_points=2)
+    obs["latitude"].values[:] = [1.01, 1.02]
+    obs["longitude"].values[:] = [10.0, 10.0]
+    stations = write_zarr(obs, tmp_path / "stations.zarr")
+    csv = _write(tmp_path, "lat,lon,rain\n1,10,1\n")
+    out = str(tmp_path / "out.csv")
+    for args in (
+        ["-i", str(grid), "-o", out, "--decimals", "latitude=1"],
+        ["-i", str(stations), "-o", out, "--decimals", "latitude=1"],
+        ["-i", str(grid), "-o", out, "--decimals", "-1"],
+        ["-i", str(grid), "-o", out, "--decimals", "1", "--decimals", "2"],
+        ["-i", str(grid), "-o", out, "--decimals", "rain=1"],
+        ["-i", str(grid), "-o", out, "--decimals", "time=1"],
+        ["--csv", str(csv), "-o", str(tmp_path / "b.zarr"), "--decimals", "2"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            run_skill(csv_io, *args)
+        assert exc.value.code == 2, args
+    assert not (tmp_path / "out.csv").exists()
+
+
+def test_export_column_order(tmp_path, csv_io):
+    ds = make_point_obs(n_time=1, n_points=2)
+    ds = ds.assign_coords(county=("point_id", ["Kisumu", "Siaya"]))
+    ds["tmax"] = ds["precip"] + 20
+    src = write_zarr(ds, tmp_path / "in.zarr")
+    out = tmp_path / "out.csv"
+
+    run_skill(csv_io, "-i", str(src), "-o", str(out))
+    assert pd.read_csv(out).columns[2:5].tolist() == ["latitude", "longitude", "county"]
+
+    run_skill(csv_io, "-i", str(src), "-o", str(out), "--columns", "time,tmax [mm d-1],point_id")
+    assert pd.read_csv(out).columns.tolist() == [
+        "time",
+        "tmax [mm d-1]",
+        "point_id",
+        "latitude",
+        "longitude",
+        "county",
+        "precip [mm d-1]",
+    ]
+    for bad in ("time,rain", "time,time", "precip,precip [mm d-1]", "precip [mm]"):
+        with pytest.raises(SystemExit) as exc:
+            run_skill(csv_io, "-i", str(src), "-o", str(out), "--columns", bad)
+        assert exc.value.code == 2
+
+
+def test_export_header_names(tmp_path, csv_io):
+    ds = make_point_obs(n_time=1, n_points=2)
+    src = write_zarr(ds, tmp_path / "in.zarr")
+    out = tmp_path / "out.csv"
+
+    run_skill(
+        csv_io,
+        *("-i", str(src), "-o", str(out)),
+        *("--header", "time=date", "--header", "precip=rainfall (mm/day)"),
+        *("--columns", "date,point_id,precip"),
+    )
+    assert pd.read_csv(out).columns.tolist() == [
+        "date",
+        "point_id",
+        "rainfall (mm/day)",
+        "latitude",
+        "longitude",
+    ]
+    csv = _write(tmp_path, "lat,lon,rain [mm]\n1,10,1\n")
+    for args in (
+        ["-i", str(src), "-o", str(out), "--header", "rain=rainfall"],
+        ["-i", str(src), "-o", str(out), "--header", "precip="],
+        ["-i", str(src), "-o", str(out), "--header", "precip=Time"],
+        ["--csv", str(csv), "-o", str(tmp_path / "b.zarr"), "--header", "rain=r"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            run_skill(csv_io, *args)
+        assert exc.value.code == 2, args
+
+
 def test_export_takes_no_options(tmp_path, csv_io):
     src = write_zarr(make_gridded(), tmp_path / "in.zarr")
     csv = _write(tmp_path, "lat,lon,rain\n1,10,1\n")

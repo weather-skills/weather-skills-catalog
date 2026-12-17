@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/unit-convert.py *)
 metadata:
-  version: "0.0.10"
+  version: "0.0.11"
   catalog-group: transforms
 ---
 
@@ -44,6 +44,6 @@ Pass exactly one of `--to-units`, `--to-standard`.
 ### Example
 ```bash
 uv run ${CLAUDE_SKILL_DIR}/scripts/unit-convert.py -i gfs_kenya.zarr -o gfs_kenya_mm.zarr \
-  -v precipitation_surface --to-units 'mm day-1'
+  -v precip --to-units 'mm h-1'
 ```
-Writes GFS precipitation over Kenya as a depth rate in `mm day-1` with `standard_name` `lwe_precipitation_rate`.
+Writes GFS precipitation over Kenya as an hourly rate in `mm h-1`.

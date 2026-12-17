@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "numpy",
 #   "pillow>=10",
 #   "xarray",
@@ -28,7 +28,7 @@ from weather_skills_core.cf import stamp_cf_coords
 from weather_skills_core.units import stamp_data_interval
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.4"
+_SKILL_VERSION = "0.0.6"
 
 BOM = "https://www.bom.gov.au/clim_data"
 CPC = "https://www.cpc.ncep.noaa.gov/data/indices"

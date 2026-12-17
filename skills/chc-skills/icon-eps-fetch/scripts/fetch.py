@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "cfgrib",
 #   "cftime>=1.6",
 #   # eccodeslib carries the native libeccodes that cfgrib loads on macOS/Linux;
@@ -16,7 +16,7 @@
 #   "xarray",
 # ]
 # ///
-"""Fetch the DWD ICON-EPS global ensemble from DWD open data as a weather-skills Zarr."""
+"""Fetch the DWD ICON-EPS global ensemble (40 members) on a regular lat/lon grid as a weather-skills Zarr, from the africa-forecasting-data archive or DWD open data."""
 
 # Sources: the public gs://africa-forecasting-data archive, written daily by the
 # ECMWF-S2S4AFRICA pipeline (download_icon_eps.py: 00 UTC runs over Africa, linear onto
@@ -67,7 +67,7 @@ from weather_skills_core.units import (
 )
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.5"
+_SKILL_VERSION = "0.0.9"
 
 _BASE_URL = "https://opendata.dwd.de/weather/nwp/icon-eps/grib"
 _FIELD_FILE = "icon-eps_global_icosahedral_single-level_{init}_{step:03d}_{folder}.grib2.bz2"
@@ -654,10 +654,9 @@ def fetch(
     probe_latest,
     **kwargs,
 ):
-    """Fetch the DWD ICON-EPS global ensemble (40 members), regridded from its triangular
-    grid onto a regular lat/lon grid, as a weather-skills Zarr: from the
-    gs://africa-forecasting-data archive of past 00 UTC runs over Africa when it holds the
-    request, else from DWD open data."""
+    """Fetch the DWD ICON-EPS global ensemble (40 members) on a regular lat/lon grid as a weather-skills Zarr, from the africa-forecasting-data archive or DWD open data."""
+    # Regridded from ICON's triangular grid. Reads the gs://africa-forecasting-data
+    # archive of past 00 UTC runs over Africa when it holds the request, else DWD.
     names = _resolve_variables(variable)
     folder0 = VARIABLES[names[0]]
 
@@ -665,7 +664,7 @@ def fetch(
         if source == "archive":
             day = _archive_newest(folder0)
             if day is None:
-                raise DataError(f"the archive holds no {folder0} store.")
+                raise DataError(f"the archive holds no {folder0} store; use --source dwd.")
             print(f"Latest archived run: {day.replace('-', '')} 00 UTC", file=sys.stderr)
             print(day)
             return
@@ -688,7 +687,7 @@ def fetch(
             raise UsageError("the archive holds only 00 UTC runs; use --run 0.")
         day = _archive_newest(folder0)
         if day is None:
-            raise DataError(f"the archive holds no {folder0} store.")
+            raise DataError(f"the archive holds no {folder0} store; use --source dwd.")
         init = day.replace("-", "") + "00"
     else:
         published = _dwd_runs(run, folder0)

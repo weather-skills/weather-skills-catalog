@@ -245,14 +245,17 @@ def test_export_refuses_a_dataset_with_no_data_variables(tmp_path, netcdf_io, ca
     assert not (tmp_path / "out.nc").exists()
 
 
-def test_read_refuses_a_file_a_skill_exported(tmp_path, netcdf_io, capsys):
+def test_read_restarts_the_history_of_a_file_a_skill_exported(tmp_path, netcdf_io):
     mid = tmp_path / "mid.zarr"
     nc = tmp_path / "out.nc"
+    back = tmp_path / "back.zarr"
     make_gridded().to_netcdf(tmp_path / "seed.nc")
     run_skill(netcdf_io, "--netcdf", str(tmp_path / "seed.nc"), "-o", str(mid))
     run_skill(netcdf_io, "-i", str(mid), "-o", str(nc))
 
-    with pytest.raises(SystemExit) as exc:
-        run_skill(netcdf_io, "--netcdf", str(nc), "-o", str(tmp_path / "back.zarr"))
-    assert exc.value.code == 2
-    assert "use the Zarr it came from" in capsys.readouterr().err
+    run_skill(netcdf_io, "--netcdf", str(nc), "-o", str(back))
+
+    history = load_history(back)
+    assert len(history) == 1
+    assert history[0]["skill"] == "netcdf-io"
+    assert history[0]["input"]["basename"] == "out.nc"

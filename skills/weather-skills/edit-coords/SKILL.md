@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/edit_coords.py *)
 metadata:
-  version: "0.0.8"
+  version: "0.0.9"
   catalog-group: transforms
 ---
 
@@ -37,9 +37,9 @@ The input with the edits applied. Attributes are not rewritten, so a CF `bounds`
 
 ### Example
 ```bash
-uv run ${CLAUDE_SKILL_DIR}/scripts/edit_coords.py -i ifs.zarr -o ifs_precip.zarr --rename precipitation_surface=precip
+uv run ${CLAUDE_SKILL_DIR}/scripts/edit_coords.py -i rainfall_import.zarr -o rainfall.zarr --rename rfe=precip
 ```
-Writes the IFS forecast with its rainfall named `precip`, matching CHIRPS and IMERG so the two can be differenced or verified by name.
+Writes a rainfall grid read from a NetCDF with its variable named `precip`, matching the fetchers' output so the two can be differenced or verified by name.
 
 ## Details
 

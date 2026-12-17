@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = [
-#   "weather-skills-core>=0.4.0",
+#   "weather-skills-core>=0.4.2",
 #   "fsspec",
 #   "aiohttp",
 #   "dask",
@@ -12,8 +12,10 @@
 # Source dims: ``init_time``, ``prediction_timedelta``, ``lat``, ``lon`` — 1904
 # init dates (a leap year, so day-of-year always covers 1..366). Pipeline:
 # select one ``--prediction-timedelta`` lead (``time = init_time + lead``),
-# optionally roll up to a coarser ``--window`` (days), then expand onto every
+# then expand onto every
 # day in ``--start-time``/``--end-time``, repeating rows across years as needed.
+# ``--max-lead`` or ``--like-forecast`` instead keep ``time = init_time`` and put the
+# leads on a ``step`` axis, so each requested date is an init date.
 
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ import xarray as xr
 from weather_skills_core import DataError, UsageError, weather_skill
 from weather_skills_core.cf import stamp_cf_attrs
 from weather_skills_core.standard_dataset import detect_spatial_dims
-from weather_skills_core.standard_utils import bbox_subset, roll_and_agg
+from weather_skills_core.standard_utils import bbox_subset
 from weather_skills_core.units import (
     AGGREGATION_PERIOD_ATTR,
     stamp_data_interval,
@@ -34,10 +36,9 @@ from weather_skills_core.units import (
 )
 
 # Auto-populated by the version-bump CI workflow. Do not edit manually.
-_SKILL_VERSION = "0.0.13"
+_SKILL_VERSION = "0.0.19"
 
-# Public GCS mirror. Object keys, one convention for every window (daily is
-# just window=1): climatologies/<dataset>_<variable>_<window>d.zarr
+# Public GCS mirror. Object keys: climatologies/<dataset>_<variable>_1d.zarr
 _BUCKET = "sheerwater-public-datalake"
 _GCS_MEDIA = f"https://storage.googleapis.com/{_BUCKET}"
 
@@ -69,12 +70,6 @@ def _valid_units(units) -> bool:
 
 _DEFAULT_VARIABLE = "precip"
 _DEFAULT_LEAD_DAYS = 0
-_DEFAULT_WINDOW_DAYS = 1
-_DEFAULT_ALIGN = "left"
-
-
-def _object_key(dataset: str, variable: str, window: int) -> str:
-    return f"climatologies/{dataset}_{variable}_{window}d.zarr"
 
 
 def _open_zarr_or_none(key: str) -> xr.Dataset | None:
@@ -86,24 +81,9 @@ def _open_zarr_or_none(key: str) -> xr.Dataset | None:
         return None
 
 
-def _open_remote(dataset: str, variable: str, window: int) -> tuple[xr.Dataset, bool]:
-    """Open the climatology; return (dataset, is_pre_aggregated).
-
-    Tries the exact --window cache; falls back to the daily (1d) cache —
-    which the caller must then roll up itself.
-    """
-    if window > 1:
-        pre_aggregated = _open_zarr_or_none(_object_key(dataset, variable, window))
-        if pre_aggregated is not None:
-            return pre_aggregated, True
-        print(
-            f"clim-fetch: no pre-aggregated {window}d cache for "
-            f"{dataset!r}/{variable!r}; aggregating manually — resulting "
-            "standard deviations are approximate, not exact (assumes "
-            "independent days, ignoring day-to-day covariance)",
-            file=sys.stderr,
-        )
-    key = _object_key(dataset, variable, 1)
+def _open_remote(dataset: str, variable: str) -> xr.Dataset:
+    """Open the daily climatology; exit 1 listing the mirrored pairs if absent."""
+    key = f"climatologies/{dataset}_{variable}_1d.zarr"
     daily = _open_zarr_or_none(key)
     if daily is None:
         # Most often the dataset/variable pair does not exist (e.g. era5 tmp2m).
@@ -135,7 +115,7 @@ def _open_remote(dataset: str, variable: str, window: int) -> tuple[xr.Dataset, 
             f"no climatology for --dataset {dataset} --variable {variable} "
             f"(gs://{_BUCKET}/{key} could not be opened).\n{hint}"
         )
-    return daily, False
+    return daily
 
 
 def _select_lead(clim: xr.Dataset, lead_days: int) -> xr.Dataset:
@@ -153,43 +133,6 @@ def _select_lead(clim: xr.Dataset, lead_days: int) -> xr.Dataset:
     return clim
 
 
-def _pad_circular(clim: xr.Dataset, window: int) -> xr.Dataset:
-    """Wrap ``window`` days from each end of the 366-day cycle onto the
-    opposite side, shifted by a full cycle so ``time`` stays monotonic.
-    Ensures windowed aggregation always sees a full window of values.
-    """
-    n = clim.sizes["time"]
-    cycle = np.timedelta64(n, "D")
-    before = clim.isel(time=slice(-window, None))
-    before = before.assign_coords(time=before["time"] - cycle)
-    after = clim.isel(time=slice(0, window))
-    after = after.assign_coords(time=after["time"] + cycle)
-    return xr.concat([before, clim, after], dim="time")
-
-
-def _roll_climatology(
-    clim: xr.Dataset, mean_name: str, std_name: str, window: int, align: str
-) -> xr.Dataset:
-    """Roll a daily climatology up to a coarser --window, correctly handling different
-    aggregation approach for mean and std.
-    """
-    padded = _pad_circular(clim, window)
-    original_times = clim["time"].values
-
-    rolled_mean = roll_and_agg(padded[[mean_name]], window, "time", "mean", align=align)
-    rolled_mean = rolled_mean.sel(time=original_times)
-
-    squared = (padded[std_name] ** 2).to_dataset(name=std_name)
-    squared_mean = roll_and_agg(squared, window, "time", "mean", align=align)
-    squared_mean = squared_mean.sel(time=original_times)
-    std_out = np.sqrt(squared_mean[std_name] / window)
-    std_out.attrs = dict(clim[std_name].attrs)  # sqrt(mean(x^2))/sqrt(N) keeps x's units
-
-    out = rolled_mean
-    out[std_name] = std_out
-    return out
-
-
 def _doy_1904(times) -> np.ndarray:
     """Day-of-year of the same month/day in the 1904 leap-year cycle.
 
@@ -198,7 +141,7 @@ def _doy_1904(times) -> np.ndarray:
     """
     times = pd.DatetimeIndex(times)
     same_day = pd.to_datetime({"year": 1904, "month": times.month, "day": times.day})
-    return same_day.dt.dayofyear.to_numpy()
+    return same_day.dt.day_of_year.to_numpy()
 
 
 def _expand_climatology(clim: xr.Dataset, start, end) -> xr.Dataset:
@@ -226,15 +169,15 @@ def _expand_climatology(clim: xr.Dataset, start, end) -> xr.Dataset:
     choices=list(_DATASETS),
     help="Climatology source id.",
 )
-@weather_skill.argument("--start-time", required=True)
-@weather_skill.argument("--end-time", required=True)
+@weather_skill.argument("--start-time")
+@weather_skill.argument("--end-time")
 @weather_skill.argument(
     "--variable",
     "-v",
     default=_DEFAULT_VARIABLE,
     help=(
         f"Climate variable used in the remote object key "
-        f"{_BUCKET}/climatologies/<dataset>_<variable>_<window>d.zarr "
+        f"{_BUCKET}/climatologies/<dataset>_<variable>_1d.zarr "
         f"(default: {_DEFAULT_VARIABLE}). Precipitation sources use the "
         "default; OISST SST requires --variable sst. Also used as a "
         "fallback name if the cached Zarr has no variable global attr."
@@ -243,43 +186,89 @@ def _expand_climatology(clim: xr.Dataset, start, end) -> xr.Dataset:
 @weather_skill.argument(
     "--prediction-timedelta",
     type=int,
-    default=_DEFAULT_LEAD_DAYS,
-    help=f"Forecast lead in whole days to select (default: {_DEFAULT_LEAD_DAYS}).",
+    help=f"Forecast lead in whole days (default: {_DEFAULT_LEAD_DAYS}).",
 )
 @weather_skill.argument(
-    "--window",
-    type=int,
-    default=_DEFAULT_WINDOW_DAYS,
+    "--max-lead",
     help=(
-        f"Climatology window in days (default: {_DEFAULT_WINDOW_DAYS}, i.e. "
-        "daily). Tries a pre-aggregated cache first; falls back to rolling up "
-        "the daily climatology locally (see --align) if that isn't mirrored."
+        "Every daily lead that ends by this one (28D: steps 0-27 days), on a "
+        "step axis with each date an init date, laid out like a forecast."
     ),
 )
 @weather_skill.argument(
-    "--align",
-    choices=["left", "right", "center"],
-    default=_DEFAULT_ALIGN,
+    "--like-forecast",
     help=(
-        f"How a local (non-pre-aggregated) --window roll-up labels each "
-        f"window (default: {_DEFAULT_ALIGN!r}). "
-        "Ignored on --window 1 or a pre-aggregated cache hit."
+        "Forecast Zarr to match: its init time(s) and daily steps, laid out "
+        "the same way. Replaces --start-time, --end-time and the lead options."
     ),
 )
 @weather_skill.argument("--bbox")
 def fetch(
-    dataset, start_time, end_time, variable, prediction_timedelta, window, align, bbox, **kwargs
+    dataset,
+    start_time,
+    end_time,
+    variable,
+    prediction_timedelta,
+    max_lead,
+    like_forecast,
+    bbox,
+    **kwargs,
 ):
     """Fetch a precomputed daily climatology (mean and standard deviation) laid onto a date range as a weather-skills Zarr."""
-    if window < 1:
-        raise UsageError(f"--window must be >= 1; got {window}")
+    on_step = bool(like_forecast or max_lead)
+    if like_forecast:
+        if start_time or end_time or prediction_timedelta is not None or max_lead:
+            raise UsageError(
+                "--like-forecast sets the init dates and leads; drop --start-time, "
+                "--end-time, --prediction-timedelta and --max-lead."
+            )
+        try:
+            forecast = xr.open_zarr(like_forecast)
+        except FileNotFoundError:
+            raise UsageError(f"--like-forecast {like_forecast}: no such Zarr.") from None
+        if not {"time", "step"} <= set(forecast.coords):
+            raise UsageError(
+                f"--like-forecast {like_forecast}: needs time and step coordinates, "
+                "as a forecast fetch writes."
+            )
+        scalar_time = forecast["time"].ndim == 0
+        inits = pd.DatetimeIndex(np.atleast_1d(forecast["time"].values))
+        steps = pd.to_timedelta(np.atleast_1d(forecast["step"].values))
+        start_time, end_time = inits.normalize().min(), inits.normalize().max()
+    elif not (start_time and end_time):
+        raise UsageError("Pass --start-time and --end-time, or --like-forecast.")
+    elif max_lead:
+        if prediction_timedelta is not None:
+            raise UsageError("Pass one of --prediction-timedelta and --max-lead.")
+        try:
+            steps = pd.timedelta_range("0D", pd.Timedelta(max_lead), freq="1D")[:-1]
+        except ValueError:
+            raise UsageError(f"--max-lead {max_lead!r} is not a timedelta (28D, 672h)") from None
+        if steps.empty:
+            raise UsageError(f"--max-lead {max_lead!r} is shorter than one daily lead")
+        inits = pd.date_range(start_time, end_time, freq="D")
+        scalar_time = len(inits) == 1
+    if on_step and (steps % pd.Timedelta("1D")).any():
+        raise UsageError(f"steps must be whole days; got {list(steps)}")
+    if prediction_timedelta is None:
+        prediction_timedelta = _DEFAULT_LEAD_DAYS
+    leads = (steps // pd.Timedelta("1D")).tolist() if on_step else prediction_timedelta
     print(
-        f"clim-fetch: fetching {dataset!r} variable={variable!r} "
-        f"prediction_timedelta={prediction_timedelta}d window={window}d align={align!r}",
+        f"clim-fetch: fetching {dataset!r} variable={variable!r} leads={leads} (days)",
         file=sys.stderr,
     )
-    clim, is_pre_aggregated = _open_remote(dataset, variable, window)
-    clim = _select_lead(clim, prediction_timedelta)
+    clim = _open_remote(dataset, variable)
+    if on_step:
+        try:
+            clim = clim.sel(prediction_timedelta=steps.values)
+        except KeyError:
+            available = clim["prediction_timedelta"].values // np.timedelta64(1, "D")
+            raise UsageError(
+                f"leads {leads} (days) not all in this climatology; available: {available.tolist()}"
+            ) from None
+        clim = clim.rename({"init_time": "time", "prediction_timedelta": "step"})
+    else:
+        clim = _select_lead(clim, prediction_timedelta)
 
     semantic_name = clim.attrs.get("variable", variable)
     # The years the mirror averaged over, when it records them (not all do).
@@ -323,42 +312,46 @@ def fetch(
                 "hardcoded in _KNOWN_UNITS)."
             )
         clim[name].attrs["units"] = fallback_units
+    if bbox is not None:
+        clim = bbox_subset(clim, bbox)  # before unit conversion, which loads what it touches
     clim = to_standard_units(clim, variables=[mean_name, std_name])
 
-    if bbox is not None:
-        clim = bbox_subset(clim, bbox)
-
-    if window > 1 and not is_pre_aggregated:
-        clim = _roll_climatology(clim, mean_name, std_name, window, align)
-
-    expanded = _expand_climatology(clim, start_time, end_time).load()
+    expanded = _expand_climatology(clim, start_time, end_time)
+    if on_step:
+        # Each init's date-of-year values, labelled with its own init time.
+        expanded = expanded.sel(time=inits.normalize()).assign_coords(time=inits)
+    expanded = expanded.load()
     expanded = expanded.drop_attrs(deep=False)
 
     # The mirrors keep no value for an init whose valid date runs past Dec 31,
     # so a lead of N days leaves Jan 1..Jan N empty. Never filled: say so.
     empty = expanded[mean_name].isnull().all(["latitude", "longitude"])
+    if on_step:
+        empty = empty.any("step")  # an init with any empty lead
     if empty.any():
         dates = pd.DatetimeIndex(expanded["time"].values[empty.values]).strftime("%Y-%m-%d")
         print(
-            f"clim-fetch: WARNING: {len(dates)} of {expanded.sizes['time']} dates have "
-            f"no climatology value anywhere in the grid (left NaN, not filled): "
+            f"clim-fetch: WARNING: {len(dates)} of {expanded.sizes['time']} "
+            f"{'inits have no climatology value anywhere in the grid at one or more leads' if on_step else 'dates have no climatology value anywhere in the grid'} "
+            f"(left NaN, not filled): "
             f"{', '.join(dates)}",
             file=sys.stderr,
         )
+    if on_step and scalar_time:
+        expanded = expanded.isel(time=0)  # scalar time, as the forecast has it
 
     expanded.attrs.update(
         Conventions="CF-1.13",
         weather_skills_source=f"sheerwater-mirror:{dataset}",
         climatology_dataset=dataset,
         climatology_variable=semantic_name,
-        climatology_prediction_timedelta_days=prediction_timedelta,
-        climatology_window_days=window,
+        climatology_prediction_timedelta_days=leads,
         **base_period,
     )
     for name in (mean_name, std_name):
-        expanded[name].attrs[AGGREGATION_PERIOD_ATTR] = f"{window} day"
+        expanded[name].attrs[AGGREGATION_PERIOD_ATTR] = "1 day"
     stamp_cf_attrs(expanded)
-    return stamp_data_interval(expanded, period="1 day")
+    return stamp_data_interval(expanded, period="1 day", dim="step" if on_step else None)
 
 
 if __name__ == "__main__":

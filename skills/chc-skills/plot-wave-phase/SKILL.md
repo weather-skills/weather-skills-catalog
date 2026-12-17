@@ -1,6 +1,6 @@
 ---
 name: plot-wave-phase
-description: "Render a local equatorial-wave phase PNG at one longitude from olr-wave-filter output: weekly or daily phase roses (a wind rose of the wave phase across ensemble members). Use when a briefing asks whether a Kelvin wave, ER wave or the MJO will bring wet or dry phases to a place such as Kenya."
+description: "Render a local equatorial-wave phase PNG at one longitude from an ensemble of wave-filtered OLR anomalies: weekly or daily phase roses (a wind rose of the wave phase across ensemble members). Use when a briefing asks whether a Kelvin wave, ER wave or the MJO will bring wet or dry phases to a place such as Kenya."
 license: MIT
 compatibility: Requires Python 3.12 and uv.
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/plot_wave_phase.py *)
@@ -30,6 +30,9 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/plot_wave_phase.py -i WAVES.zarr [--wave kelv
 - `--label` — place name in the title, e.g. `Kenya`. Default: only the longitude.
 - `--title` — figure title. Default: automatic.
 - `--output`, `-o` — PNG path.
+
+### Output
+A PNG (110 dpi) with `weather_skills_history` in its metadata: a grid of phase roses, one per forecast week (`rose`, 6 weeks) or per forecast day (`rose-daily`, `--days`), with the share of weak days printed on each.
 
 ### Notes
 - A is the 5S-5N filtered OLR anomaly at the point and B its time derivative.

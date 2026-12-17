@@ -382,8 +382,9 @@ def test_convert_default_drops_incomplete_weeks_kept_by_aggregate(tmp_path, aggr
 
 
 def _gefs_like_mixed_step():
-    h3 = np.arange(3, 241, 3)
-    h6 = np.arange(246, 841, 6)
+    # Leads label the start of their cell, as dynamical-fetch writes them.
+    h3 = np.arange(0, 240, 3)
+    h6 = np.arange(240, 840, 6)
     hours = np.concatenate([h3, h6])
     steps = hours.astype("timedelta64[h]").astype("timedelta64[ns]")
     ds = xr.Dataset(
@@ -437,8 +438,12 @@ def test_gefs_unfilled_long_leads_stay_nan(tmp_path, aggregate):
     """Unpublished GEFS leads are NaN; duration-weighted mean must not turn them into 0."""
     ds = _gefs_like_mixed_step()
     ds["precipitation_surface"].attrs.pop("data_interval", None)
+    steps = ds["step"].values
+    ends = np.append(steps[1:], steps[-1] + np.timedelta64(6, "h"))
+    ds["step"].attrs["bounds"] = "step_bounds"
+    ds["step_bounds"] = (("step", "nv"), np.stack([steps, ends], axis=1))
     ds["precipitation_surface"] = ds["precipitation_surface"].where(
-        ds["step"] <= np.timedelta64(21, "D")
+        ds["step"] < np.timedelta64(21, "D")
     )
     src = write_zarr(ds, tmp_path / "gefs_partial.zarr")
     weekly = tmp_path / "gefs_partial_weekly.zarr"
@@ -738,7 +743,7 @@ def test_end_time_reports_samples_left_out(tmp_path, aggregate, capsys):
     run_skill(
         aggregate, "-i", str(src), "-o", str(out), "--period", "weekly", "--end-time", "2026-01-14"
     )
-    assert "1 sample(s) at or after --end-time" in capsys.readouterr().err
+    assert "1 sample(s) at or after 2026-01-14 00:00:00" in capsys.readouterr().err
 
 
 def test_monthly_on_model_calendar_with_bounds(tmp_path, aggregate):
@@ -1066,3 +1071,109 @@ def test_weeks_of_06_utc_days_start_at_06_utc(tmp_path, aggregate):
     result = xr.open_zarr(out)
     np.testing.assert_array_equal(result["time"].values, days[[0, 7]])
     np.testing.assert_allclose(result[AGGREGATION_COVERAGE_COORD].values, [1.0, 1.0])
+
+
+def _five_minute_station():
+    """Three days of 5-minute rates: 24 mm day-1 from 03 to 09 UTC on day 2, a gap from day 3 20:00."""
+    t = pd.date_range("2026-11-17", "2026-11-20", freq="5min", inclusive="left", name="time")
+    v = np.zeros((t.size, 1))
+    v[(t >= "2026-11-18 03:00") & (t < "2026-11-18 09:00"), 0] = 24.0
+    v[t >= "2026-11-19 20:00", 0] = np.nan
+    precip = xr.DataArray(
+        v, dims=("time", "station_id"), attrs={"units": "mm day-1", "data_interval": "5 minute"}
+    )
+    return xr.Dataset(
+        {"precip": precip},
+        coords={"time": t, "station_id": ["S1"], "latitude": ("station_id", [0.0]),
+                "longitude": ("station_id", [36.0])},
+        attrs={"featureType": "timeSeries"},
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("extra", [[], ["--end-time", "2026-11-19"]])
+def test_day_start_hour_bins_sub_daily_input_from_that_hour(tmp_path, aggregate, extra):
+    src = write_zarr(_five_minute_station(), tmp_path / "in.zarr")
+    out = tmp_path / "out.zarr"
+    run_skill(
+        aggregate, "-i", str(src), "-o", str(out), "--period", "daily",
+        "--day-start-hour", "6", *extra,
+    )  # fmt: skip
+    ds = xr.open_zarr(out, consolidated=True)
+    # The first bin, 2026-11-16 06:00, holds only 00-06 UTC of the first day.
+    assert float(ds["aggregation_coverage"].values[0]) == pytest.approx(0.25)
+    ds = ds.sel(time=slice("2026-11-17 06:00", None))
+    labels = pd.DatetimeIndex(ds["time"].values)
+    assert list(labels[:2]) == [pd.Timestamp("2026-11-17 06:00"), pd.Timestamp("2026-11-18 06:00")]
+    precip = ds["precip"].values[:, 0]
+    assert precip[0] == pytest.approx(3.0)  # 03-06 UTC: 3 h of 24 mm day-1 over 24 h
+    assert precip[1] == pytest.approx(3.0)  # 06-09 UTC
+    assert float(ds["aggregation_coverage"].values[0]) == pytest.approx(1.0)
+    if not extra:  # 2026-11-19 06:00 bin: data to 20:00, no samples after 00:00
+        assert float(ds["aggregation_coverage"].values[2]) == pytest.approx(14 / 24)
+
+
+@pytest.mark.parametrize(
+    "extra", [["--period", "monthly"], ["--window", "daily"], ["--period", "6 hour"]]
+)
+def test_day_start_hour_exits_2_where_it_does_not_apply(tmp_path, aggregate, extra):
+    src = write_zarr(_five_minute_station(), tmp_path / "in.zarr")
+    with pytest.raises(SystemExit) as exc:
+        run_skill(aggregate, "-i", str(src), "-o", str(tmp_path / "o.zarr"), *extra,
+                  "--day-start-hour", "6")  # fmt: skip
+    assert exc.value.code == 2
+
+
+def test_day_start_hour_exits_2_on_daily_input(tmp_path, aggregate):
+    src = write_zarr(make_gridded(n_time=14, fill=2.0), tmp_path / "in.zarr")
+    with pytest.raises(SystemExit) as exc:
+        run_skill(aggregate, "-i", str(src), "-o", str(tmp_path / "o.zarr"),
+                  "--period", "weekly", "--day-start-hour", "6")  # fmt: skip
+    assert exc.value.code == 2
+
+
+def _six_hourly():
+    """Two days of 6-hourly rates at 00, 06, 12 and 18 UTC."""
+    times = pd.date_range("2026-01-30", periods=8, freq="6h")
+    return make_gridded(n_time=8).assign_coords(time=times)
+
+
+@pytest.mark.parametrize("extra", [[], ["--end-time", "2026-02-01"]])
+def test_day_start_hour_off_the_sample_grid_exits_2(tmp_path, aggregate, extra, capsys):
+    src = write_zarr(_six_hourly(), tmp_path / "in.zarr")
+    with pytest.raises(SystemExit) as exc:
+        run_skill(aggregate, "-i", str(src), "-o", str(tmp_path / "o.zarr"),
+                  "--period", "daily", "--day-start-hour", "3", *extra)  # fmt: skip
+    assert exc.value.code == 2
+    assert "would split input samples" in capsys.readouterr().err
+
+
+def test_day_start_hour_on_hourly_input_with_time_bounds(tmp_path, aggregate):
+    starts = pd.date_range("2026-01-30", periods=48, freq="h")
+    ds = make_gridded(n_time=48).assign_coords(time=starts)
+    ds["time_bounds"] = (("time", "nv"), np.stack([starts, starts + pd.Timedelta("1h")], axis=1))
+    ds["time"].attrs["bounds"] = "time_bounds"
+    src = write_zarr(ds, tmp_path / "in.zarr")
+    out = tmp_path / "out.zarr"
+    run_skill(aggregate, "-i", str(src), "-o", str(out), "--period", "daily",
+              "--day-start-hour", "6")  # fmt: skip
+    result = xr.open_zarr(out, consolidated=True)
+    assert list(pd.DatetimeIndex(result["time"].values)) == [
+        pd.Timestamp("2026-01-29 06:00"),
+        pd.Timestamp("2026-01-30 06:00"),
+        pd.Timestamp("2026-01-31 06:00"),
+    ]
+    assert result[AGGREGATION_COVERAGE_COORD].values.tolist() == pytest.approx([0.25, 1.0, 0.75])
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_end_time_without_day_start_hour_raises_no_deprecation_warning(tmp_path, aggregate):
+    src = write_zarr(make_gridded(n_time=14, start="2026-01-01"), tmp_path / "in.zarr")
+    run_skill(aggregate, "-i", str(src), "-o", str(tmp_path / "out.zarr"),
+              "--period", "weekly", "--end-time", "2026-01-14")  # fmt: skip
+
+
+def test_end_time_note_names_the_shifted_cutoff(tmp_path, aggregate, capsys):
+    src = write_zarr(_six_hourly(), tmp_path / "in.zarr")
+    run_skill(aggregate, "-i", str(src), "-o", str(tmp_path / "out.zarr"),
+              "--period", "daily", "--day-start-hour", "6", "--end-time", "2026-01-31")  # fmt: skip
+    assert "3 sample(s) at or after 2026-01-31 06:00:00" in capsys.readouterr().err
