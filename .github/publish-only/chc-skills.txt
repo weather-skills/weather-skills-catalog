@@ -3,13 +3,11 @@
 africa-itf
 chc-plot-theme
 chirps-fetch
-cropland-fetch
 ensemble-blend
 icon-eps-fetch
 iod-enso-fetch
 iod-mode-index
 kenya-forecast-fetch
-landscan-population-fetch
 mjo-forecast-fetch
 mjo-rmm-index
 ncics-mjo-png
