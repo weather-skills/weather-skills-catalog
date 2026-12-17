@@ -34,6 +34,15 @@ while IFS= read -r path; do
     continue
   fi
   echo "${#skills[@]} skills"
+  allow=".github/publish-only/$(basename "$path").txt"
+  if [[ -f "$allow" ]]; then
+    while IFS= read -r name; do
+      if [[ ! -f "$repo_root/$path/skills/$name/SKILL.md" ]]; then
+        echo "error: $allow lists $name, which $path does not have" >&2
+        failed=1
+      fi
+    done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$allow")
+  fi
   if ! uvx --from "$core" weather-skills-core lint "$repo_root/$path/skills"; then
     echo "error: weather-skills-core lint failed for $path" >&2
     failed=1
